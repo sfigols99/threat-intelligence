@@ -5,7 +5,7 @@ import logging
 import logging.config
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -38,8 +38,10 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, default=str, ensure_ascii=False)
 
 
-def configure_logging(level: str = "INFO", log_format: str = "json") -> None:
-    """Route application, Uvicorn and Celery logs through one stdout handler."""
+def configure_logging(
+    level: str = "INFO", log_format: str = "json", stream: Literal["stdout", "stderr"] = "stdout"
+) -> None:
+    """Route application, Uvicorn and Celery logs through one handler (stdout by default)."""
     formatter = (
         {"()": JsonFormatter}
         if log_format == "json"
@@ -54,7 +56,7 @@ def configure_logging(level: str = "INFO", log_format: str = "json") -> None:
                 "stdout": {
                     "class": "logging.StreamHandler",
                     "formatter": "default",
-                    "stream": "ext://sys.stdout",
+                    "stream": f"ext://sys.{stream}",
                 }
             },
             "root": {"level": level, "handlers": ["stdout"]},
