@@ -9,8 +9,10 @@ One run of :func:`synchronize_source`:
 3. Walks the time range from the source's cursor (``synced_through`` minus a small
    overlap, or the configured initial window) to the run's start time, in windows no
    longer than the source allows, page by page.
-4. Commits each page together with its checkpoint, so an interrupted run resumes at the
-   next page. The cursor only advances once a window has been fully read.
+4. Anchors each new window as the checkpoint before requesting its first page, then
+   commits each page together with the next checkpoint, so a failed or interrupted run
+   resumes at exactly the same window and position. The cursor only advances once a
+   window has been fully read.
 5. Stops when the time budget is spent, reporting that more work remains.
 
 Records are upserted idempotently (see ``vulnerabilities.store``), so re-reading a page
@@ -143,6 +145,18 @@ class RunCounters:
     def copy(self) -> "RunCounters":
         return dataclasses.replace(self, failure_samples=list(self.failure_samples))
 
+    @classmethod
+    def from_run(cls, run: IngestionRun) -> "RunCounters":
+        """The totals persisted on the run row, which are the source of truth."""
+        return cls(
+            pages=run.pages_fetched,
+            created=run.records_created,
+            updated=run.records_updated,
+            unchanged=run.records_unchanged,
+            failed=run.records_failed,
+            failure_samples=list(run.failure_samples or []),
+        )
+
     def record_failure(self, failure: RecordFailure) -> None:
         self.failed += 1
         if len(self.failure_samples) < MAX_FAILURE_SAMPLES:
@@ -270,10 +284,8 @@ class _Run:
             status = RunStatus.FAILED
             error_code, error_message = "internal_error", "Unexpected error; see worker logs."
             logger.exception("synchronization failed unexpectedly", extra={"source": self.source})
-        if status == RunStatus.SUCCEEDED and self.counters.failed:
-            status = RunStatus.PARTIALLY_SUCCEEDED
 
-        self._finish(status, error_code, error_message, more_work, started)
+        status = self._finish(status, error_code, error_message, more_work, started)
         logger.info(
             "synchronization finished",
             extra={
@@ -366,7 +378,7 @@ class _Run:
 
     def _next_position(self, sync_end: datetime) -> tuple[SyncWindow, int] | None:
         with self.session_factory() as db:
-            state = db.get_one(IngestionSourceState, self.source)
+            state = db.get_one(IngestionSourceState, self.source, with_for_update=True)
             checkpoint = _parse_checkpoint(state.checkpoint)
             if checkpoint is not None:
                 return checkpoint
@@ -376,8 +388,13 @@ class _Run:
                 start = sync_end - self.options.initial_window
             else:
                 start = state.synced_through - self.connector.window_overlap
-            end = min(start + self.connector.max_window, sync_end)
-            return SyncWindow(start, end), 0
+            window = SyncWindow(start, min(start + self.connector.max_window, sync_end))
+            # Anchor the window before its first request. Otherwise a retry after a failed
+            # first page would recompute it from a later clock and drop its oldest records.
+            state.checkpoint = _checkpoint(window, 0)
+            state.updated_at = self.clock()
+            db.commit()
+            return window, 0
 
     def _store_page(self, window: SyncWindow, page: SourcePage) -> None:
         fetched_at = self.clock()
@@ -403,8 +420,10 @@ class _Run:
                             **_db_error_fields(exc),
                         },
                     )
-            # Stage this page's counts: they become the run's totals only if it commits.
-            staged = self.counters.copy()
+            # Stage this page's counts on the persisted totals: they become the run's totals
+            # only if this transaction commits.
+            run = db.get_one(IngestionRun, self.run_id, with_for_update=True)
+            staged = RunCounters.from_run(run)
             for failure in failures:
                 staged.record_failure(failure)
             staged.pages += 1
@@ -418,21 +437,18 @@ class _Run:
                     state.synced_through = window.end
                 state.checkpoint = None
             else:
-                state.checkpoint = {
-                    "window_start": window.start.isoformat(),
-                    "window_end": window.end.isoformat(),
-                    "start_index": page.next_start_index,
-                }
+                state.checkpoint = _checkpoint(window, page.next_start_index)
             state.updated_at = self.clock()
-            run = db.get_one(IngestionRun, self.run_id, with_for_update=True)
             if run.window_start is None or window.start < run.window_start:
                 run.window_start = window.start
             if run.window_end is None or window.end > run.window_end:
                 run.window_end = window.end
-            # The proposed totals are written in the same transaction as the page and its
-            # checkpoint, so the stored run never counts writes that were rolled back.
+            # The totals are written in the same transaction as the page and its checkpoint,
+            # so the stored run counts exactly the durable writes.
             _copy_counters(run, staged)
             db.commit()
+        # A cache for the budget check only. If the commit raised after the database had
+        # committed, the persisted totals stay authoritative (see _finish).
         self.counters = staged
         for failure in failures:
             logger.warning(
@@ -451,12 +467,20 @@ class _Run:
         error_message: str | None,
         more_work: bool,
         started: float,
-    ) -> None:
+    ) -> RunStatus:
+        """Record the outcome and return the final status.
+
+        Statistics are not written here: each page stored them with its records, so the run
+        row is the source of truth. They are read back for the result and logs, which
+        keeps them right even when a page commit succeeded but its acknowledgement was lost.
+        """
         now = self.clock()
         try:
             with self.session_factory() as db:
                 run = db.get_one(IngestionRun, self.run_id, with_for_update=True)
                 state = db.get_one(IngestionSourceState, self.source, with_for_update=True)
+                self.counters = RunCounters.from_run(run)
+                status = _final_status(status, self.counters)
                 run.status = status.value
                 run.finished_at = now
                 run.duration_ms = int((self.monotonic() - started) * 1000)
@@ -465,7 +489,6 @@ class _Run:
                 run.error_message = (
                     error_message[:MAX_ERROR_MESSAGE_LENGTH] if error_message else None
                 )
-                _copy_counters(run, self.counters)
                 if status in {RunStatus.SUCCEEDED, RunStatus.PARTIALLY_SUCCEEDED}:
                     state.last_success_at = now
                     state.consecutive_failures = 0
@@ -477,6 +500,22 @@ class _Run:
         except SQLAlchemyError:
             # The run stays "running" and is marked interrupted by the next run.
             logger.exception("could not record the end of a run", extra={"source": self.source})
+            return _final_status(status, self.counters)
+        return status
+
+
+def _final_status(status: RunStatus, counters: RunCounters) -> RunStatus:
+    if status == RunStatus.SUCCEEDED and counters.failed:
+        return RunStatus.PARTIALLY_SUCCEEDED
+    return status
+
+
+def _checkpoint(window: SyncWindow, start_index: int) -> dict[str, Any]:
+    return {
+        "window_start": window.start.isoformat(),
+        "window_end": window.end.isoformat(),
+        "start_index": start_index,
+    }
 
 
 def _copy_counters(run: IngestionRun, counters: RunCounters) -> None:

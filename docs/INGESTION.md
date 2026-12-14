@@ -17,7 +17,7 @@ This product uses data from the NVD API but is not endorsed or certified by the 
 1. Celery beat schedules `ingestion.sync_source` for each enabled source. The scheduler also requests one run when it starts. A scheduled run is skipped while the data is younger than 90 % of the interval, so restarts do not cause extra requests.
 2. The worker takes a per-source PostgreSQL advisory lock. If another run holds it, the new run exits without doing anything.
 3. The first run collects records modified in the last `TI_NVD_INITIAL_SYNC_DAYS`. Later runs collect records modified since the previous run, starting one hour earlier to absorb clock skew. Ranges longer than 120 days are split.
-4. Each page (up to `TI_NVD_RESULTS_PER_PAGE` records) is stored in one transaction together with a checkpoint. Identical records are left unchanged, older versions never overwrite newer ones, and changed records replace only that source's evidence.
+4. Each range is saved as the checkpoint before its first request, so a retry covers exactly the same range, even when the first request of the first synchronization fails. Each page (up to `TI_NVD_RESULTS_PER_PAGE` records) is stored in one transaction together with the next checkpoint. Identical records are left unchanged, older versions never overwrite newer ones, and changed records replace only that source's evidence.
 5. After a range is complete, `synced_through` advances. A run that reaches `TI_INGESTION_RUN_BUDGET_SECONDS` stops after the current page and queues a continuation.
 
 Records that fail validation, or that the database rejects for their content (a constraint violation or an invalid value), are counted as failed, sampled in the run (identifier and reason only), and skipped. They would fail again on every attempt, so they do not stop the run. The run then ends as `partially_succeeded`.
@@ -27,7 +27,7 @@ Anything else never skips data:
 - **Database errors** (lost connection, deadlock, timeout): the whole page is rolled back together with its checkpoint, and the run fails as `storage_unavailable`. The task retries it, and any later run resumes from the last stored page.
 - **An empty page before the end of the results:** NVD reports more results (`totalResults`) than it returns. The connector retries the same position with backoff. If this persists, the run fails as `incomplete_response` and keeps its checkpoint. The window is never closed on such a page.
 
-Run statistics count only committed writes. Each page's counts are stored in the same transaction as its records and checkpoint.
+Run statistics count only committed writes. Each page's counts are stored in the same transaction as its records and checkpoint, and those stored totals are what the run reports.
 
 ## Configuration
 

@@ -503,7 +503,10 @@ def test_transient_storage_failure_keeps_checkpoint_and_recovers_after_overlap(
     # The whole page rolled back, including the record written before the failure.
     assert _ids(db) == []
     state = _state(db)
-    assert (state.synced_through, state.checkpoint) == (None, None)
+    # The cursor did not move; the window stays anchored at its first page.
+    assert state.synced_through is None
+    assert state.checkpoint is not None
+    assert state.checkpoint["start_index"] == 0
     (run,) = _runs(db)
     assert (run.status, run.error_code) == (RunStatus.FAILED, "storage_unavailable")
     assert run.records_failed == 0
@@ -660,3 +663,150 @@ def test_updates_are_counted_only_when_committed(
         "CVE-2099-1001": "Synthetic test vulnerability.",
     }
     assert (second.records_created, second.records_updated) == (0, 1)
+
+
+# --- Second review: window anchoring and authoritative statistics ------------------------
+
+
+@pytest.mark.parametrize("failure", ["source", "storage"])
+def test_failed_first_page_keeps_the_initial_window(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    """Regression: a retried first sync must cover the window of the first attempt.
+
+    Records at the start of the initial window (29.99 days old) fell out of the window
+    when a retry recomputed it from a later clock, and the retry then reported success.
+    """
+    edge = NOW - INITIAL_WINDOW + timedelta(minutes=15)
+    records = [make_item(f"CVE-2099-{8000 + i}", last_modified=edge) for i in range(2)]
+    connector = FakeConnector(records=records, page_size=5)
+    clock = FakeClock()
+    if failure == "source":
+        connector.before_fetch = fail_on_call(1, TransientError("source unavailable"))
+    else:
+        _fail_upsert(monkeypatch, _operational_error())
+
+    failed = _sync(engine, session_factory, connector, clock)
+
+    assert failed.status == RunStatus.FAILED
+    assert failed.retryable is True
+    assert _ids(db) == []
+    # The window was anchored before its first page was requested.
+    assert _state(db).checkpoint == {
+        "window_start": (NOW - INITIAL_WINDOW).isoformat(),
+        "window_end": NOW.isoformat(),
+        "start_index": 0,
+    }
+
+    clock.advance(timedelta(hours=3))
+    connector.before_fetch = None
+    connector.calls.clear()
+    recovered = _sync(engine, session_factory, connector, clock)
+
+    assert recovered.status == RunStatus.SUCCEEDED
+    window, start_index = connector.calls[0]
+    assert (window.start, window.end, start_index) == (NOW - INITIAL_WINDOW, NOW, 0)
+    assert _ids(db) == ["CVE-2099-8000", "CVE-2099-8001"]
+    assert recovered.counters.created == 2
+    # After the anchored window, the run continues to the present.
+    assert connector.calls[-1][0].end == clock.now
+    assert _state(db).synced_through == clock.now
+
+
+def test_fresh_windows_are_anchored_before_fetching(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(1))
+    seen: list[dict[str, Any] | None] = []
+
+    def capture(_number: int, _window: object, _start: int) -> None:
+        with session_factory() as other:
+            seen.append(other.get_one(IngestionSourceState, "nvd").checkpoint)
+
+    connector.before_fetch = capture
+
+    _sync(engine, session_factory, connector)
+
+    assert seen == [
+        {
+            "window_start": (NOW - INITIAL_WINDOW).isoformat(),
+            "window_end": NOW.isoformat(),
+            "start_index": 0,
+        }
+    ]
+    assert _state(db).checkpoint is None
+
+
+def _lose_page_commit_acknowledgement(
+    session_factory: sessionmaker[Session], page_number: int
+) -> None:
+    """The given page (1-based) commits in PostgreSQL, then the process gets an error."""
+    page_commits = [0]
+
+    @event.listens_for(session_factory, "before_commit")
+    def mark(session: Session) -> None:
+        session.info["page_commit"] = any(
+            isinstance(obj, IngestionRun) and obj.status == RunStatus.RUNNING
+            for obj in session.dirty
+        )
+
+    @event.listens_for(session_factory, "after_commit")
+    def lose(session: Session) -> None:
+        if session.info.pop("page_commit", False):
+            page_commits[0] += 1
+            if page_commits[0] == page_number:
+                raise OperationalError("COMMIT", {}, Exception("connection lost after commit"))
+
+
+def test_lost_commit_acknowledgement_keeps_the_persisted_statistics(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    """Regression: finalization must not overwrite durable counts with stale ones."""
+    connector = FakeConnector(records=_items(2), page_size=5)
+    _lose_page_commit_acknowledgement(session_factory, page_number=1)
+
+    result = _sync(engine, session_factory, connector)
+
+    assert (result.status, result.error_code) == (RunStatus.FAILED, "storage_unavailable")
+    durable = db.scalar(select(func.count()).select_from(VulnerabilitySourceRecord))
+    assert durable == 2
+    assert _state(db).synced_through == NOW
+    (run,) = _runs(db)
+    assert (run.pages_fetched, run.records_processed, run.records_created) == (1, 2, durable)
+    # The returned and logged statistics are the persisted ones.
+    assert (result.counters.pages, result.counters.created) == (1, 2)
+
+
+def test_statistics_after_a_lost_acknowledgement_continue_from_persisted_totals(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(4), page_size=2)
+    _lose_page_commit_acknowledgement(session_factory, page_number=1)
+    _sync(engine, session_factory, connector)
+
+    connector.calls.clear()
+    resumed = _sync(engine, session_factory, connector)
+
+    assert resumed.status == RunStatus.SUCCEEDED
+    assert connector.calls[0][1] == 2
+    first, second = _runs(db)
+    assert first.records_created == 2
+    assert second.records_created == 2
+    assert db.scalar(select(func.count()).select_from(VulnerabilitySourceRecord)) == 4
+
+
+def test_partial_status_is_derived_from_persisted_failures(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    bad = make_item("CVE-2099-1001")
+    bad["cve"]["descriptions"] = "not a list"
+
+    result = _sync(engine, session_factory, FakeConnector(records=[*_items(1), bad], page_size=5))
+
+    (run,) = _runs(db)
+    assert result.status == run.status == RunStatus.PARTIALLY_SUCCEEDED
+    assert run.records_failed == result.counters.failed == 1
