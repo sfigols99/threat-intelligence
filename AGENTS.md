@@ -28,7 +28,7 @@ Apply [development policy](.harness/policies/development.md), [security policy](
 
 ## Current development state
 
-Product definition and harness only; no application, package manager or Docker stack yet. The initial proposed stack is Django/DRF, Next.js/TypeScript, PostgreSQL and Celery/Redis. Record the stack decision in an ADR before bootstrap. Do not assume the runtime exists.
+Product definition and harness only; no application, package manager or Docker stack yet. FastAPI is the confirmed backend framework; see [ADR 0001](docs/adr/0001-backend-framework.md). Do not introduce Django or DRF. Use typed request/response schemas and explicit dependency-based authorization. The remaining proposed stack is Next.js/TypeScript, PostgreSQL and Celery/Redis; confirm remaining implementation choices before bootstrap. Do not assume the runtime exists.
 
 Available baseline commands:
 - `make harness-check`: validate repository harness files and required context.

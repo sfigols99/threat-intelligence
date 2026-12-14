@@ -17,6 +17,7 @@ Give individual cybersecurity professionals a daily, actionable view of emerging
 | AI | Provider-agnostic |
 | Initial environment | Local Docker-based development |
 | Interface | Web application |
+| Backend framework | FastAPI ([ADR 0001](adr/0001-backend-framework.md)) |
 | Source license | MIT (license file to be added during bootstrap) |
 | Agent development | Lightweight repository harness; no Army integration |
 
@@ -77,6 +78,6 @@ Measure first-use time to useful dashboard, daily briefing usefulness, ingestion
 
 ## Open decisions
 
-Authentication mechanism, UI localization, notification delivery channels, source licensing/redistribution terms, retention, AI provider credentials and cost model, scanning profiles and supported deployment targets. Pricing, quotas, paid tiers and commercial terms remain unconfirmed. Proposed implementation stack: Django/DRF, Next.js/TypeScript, PostgreSQL, Celery/Redis and Docker Compose; confirm via architecture ADR before bootstrap.
+Authentication mechanism, UI localization, notification delivery channels, source licensing/redistribution terms, retention, AI provider credentials and cost model, scanning profiles and supported deployment targets. Pricing, quotas, paid tiers and commercial terms remain unconfirmed. FastAPI is the confirmed backend framework. Proposed remaining stack: Next.js/TypeScript, PostgreSQL, Celery/Redis and Docker Compose; confirm implementation choices before bootstrap.
 
 See [MVP requirements](MVP.md), [roadmap](ROADMAP.md) and [security boundaries](SECURITY-BOUNDARIES.md).
