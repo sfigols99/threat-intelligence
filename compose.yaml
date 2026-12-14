@@ -161,6 +161,43 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Disposable services for backend tests (`make test-services`): data on tmpfs, separate
+  # ports and test-only credentials that cannot authenticate against the services above.
+  test-db:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    profiles: [test]
+    environment:
+      POSTGRES_USER: ti_test
+      POSTGRES_PASSWORD: ti-test-password
+      POSTGRES_DB: threat_intelligence_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${TI_TEST_DB_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ti_test -d threat_intelligence_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  test-redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    profiles: [test]
+    command: ["redis-server", "--requirepass", "ti-test-redis-password", "--save", "", "--appendonly", "no"]
+    environment:
+      REDISCLI_AUTH: ti-test-redis-password
+    ports:
+      - "127.0.0.1:${TI_TEST_REDIS_PORT:-56379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   db-data:
   redis-data:

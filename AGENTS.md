@@ -32,7 +32,7 @@ Phase 1 bootstrap: FastAPI backend (`backend/`, uv), Next.js frontend (`frontend
 
 Main commands (`make help` lists all):
 - `make harness`: validate harness files and run harness unit tests (standard library only).
-- `make check`: harness check, lint, type checks and tests. Backend tests need `make services`.
+- `make check`: harness check, lint, type checks and tests. Backend tests need `make test-services` (disposable, test-only PostgreSQL and Redis).
 - `make up`, `make smoke`, `make e2e`: run the Compose stack, smoke-test it and run Playwright against it.
 - `make audit`: dependency vulnerability audit.
 

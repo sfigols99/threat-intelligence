@@ -55,10 +55,11 @@ The web image bakes the API address into its rewrites at build time (`API_INTERN
 | --- | --- |
 | `make harness` | Harness structure check and its unit tests (standard library only) |
 | `make install` | `uv sync --frozen` and `pnpm install --frozen-lockfile` |
-| `make services` | Starts only `db` and `redis`, for backend tests |
+| `make test-services` | Starts disposable `test-db` and `test-redis` for backend tests |
+| `make services` | Starts only the development `db` and `redis` |
 | `make lint` | Ruff (lint and format check) and ESLint |
 | `make typecheck` | mypy (strict) and `tsc` |
-| `make test` | Harness tests, pytest (needs `make services`) and Vitest |
+| `make test` | Harness tests, pytest (needs `make test-services`) and Vitest |
 | `make check` | `harness-check`, `lint`, `typecheck` and `test` |
 | `make audit` | pip-audit on locked runtime dependencies and `pnpm audit` |
 | `make frontend-build` | Production Next.js build |
@@ -67,14 +68,21 @@ The web image bakes the API address into its rewrites at build time (`API_INTERN
 
 Each target also exists per component (for example `make backend-test` or `make frontend-lint`). CI runs the same targets ([.github/workflows/ci.yml](../.github/workflows/ci.yml)): backend and frontend jobs, then a job that starts the Compose stack from `.env.example` and runs the smoke and end-to-end tests.
 
-Backend tests run against real PostgreSQL and Redis. They use the `threat_intelligence_test` database (created automatically and migrated from scratch on each run) and Redis database 15. Override the defaults with `TI_TEST_DATABASE_URL` and `TI_TEST_REDIS_URL`. Tests never contact external services.
+Backend tests run against real PostgreSQL and Redis, by default the disposable `test-db` and `test-redis` services from `make test-services`. These use the Compose `test` profile, keep data on tmpfs, listen on `127.0.0.1:55432` and `127.0.0.1:56379`, and use test-only credentials that cannot authenticate against the development `db` and `redis`. Tests never contact external services.
+
+The suite resets the schema, truncates tables and flushes Redis, so these operations fail closed (`backend/tests/targets.py`) unless the target is dedicated to tests:
+
+- **Database:** the name must end in `_test`, it must not be the application's `TI_DATABASE_URL` database, and it must be empty or already marked by the suite. The suite marks a database it claims with a database comment.
+- **Redis:** it must not be the application's `TI_REDIS_URL` database, and it must be empty or already hold the suite's sentinel key.
+
+If you override `TI_TEST_DATABASE_URL` or `TI_TEST_REDIS_URL`, point them at disposable resources only. A refused target raises `UnsafeTestTargetError` before anything is changed.
 
 For Playwright, install a browser once with `cd frontend && corepack pnpm exec playwright install chromium`, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing Chromium binary. `E2E_BASE_URL` defaults to `http://localhost:3000`. End-to-end tests and the smoke test create throwaway accounts in the running stack. Use them only against local stacks.
 
 ## Working on the backend
 
 ```sh
-make services
+make services   # development db and redis (not the test services)
 cd backend
 uv sync
 export TI_DATABASE_URL=postgresql+psycopg://ti:ti-dev-password@127.0.0.1:5432/threat_intelligence
