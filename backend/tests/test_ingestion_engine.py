@@ -653,6 +653,10 @@ def test_updates_are_counted_only_when_committed(
 
     assert result.error_code == "storage_unavailable"
     _, second = _runs(db)
-    descriptions = list(db.scalars(select(Vulnerability.description).order_by(Vulnerability.id)))
-    assert sorted(descriptions) == ["Changed", "Synthetic test vulnerability."]
+    rows = db.execute(select(Vulnerability.canonical_id, Vulnerability.description)).all()
+    descriptions = dict(rows)
+    assert descriptions == {
+        "CVE-2099-1000": "Changed",
+        "CVE-2099-1001": "Synthetic test vulnerability.",
+    }
     assert (second.records_created, second.records_updated) == (0, 1)
