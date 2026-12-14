@@ -70,10 +70,10 @@ Each target also exists per component (for example `make backend-test` or `make 
 
 Backend tests run against real PostgreSQL and Redis, by default the disposable `test-db` and `test-redis` services from `make test-services`. These use the Compose `test` profile, keep data on tmpfs, listen on `127.0.0.1:55432` and `127.0.0.1:56379`, and use test-only credentials that cannot authenticate against the development `db` and `redis`. Tests never contact external services.
 
-The suite resets the schema, truncates tables and flushes Redis, so these operations fail closed (`backend/tests/targets.py`) unless the target is dedicated to tests:
+The suite resets the schema, truncates tables and flushes Redis, so these operations fail closed (`backend/tests/targets.py`) unless the target is dedicated to tests. Target identity is resolved with the drivers' own URL parsing (the SQLAlchemy psycopg dialect and `redis-py`'s `parse_url`), so the guard checks the server and database that would actually be used:
 
-- **Database:** the name must end in `_test`, it must not be the application's `TI_DATABASE_URL` database, and it must be empty or already marked by the suite. The suite marks a database it claims with a database comment.
-- **Redis:** it must not be the application's `TI_REDIS_URL` database, and it must be empty or already hold the suite's sentinel key.
+- **Database:** the URL must name the host and database explicitly, with no query parameters that override them (`dbname`, `host`, `port`, `service`, …). The name must end in `_test` and must not be the application's `TI_DATABASE_URL` database. On the live connection, `current_database()` must be that name, and the database must be empty or already marked by the suite. The suite marks a database it claims with a database comment.
+- **Redis:** the database number must be a plain number in the path (`redis://host:port/N`), with no `db`, `host`, `port` or socket query parameters, because `redis-py` lets them override the URL. The target must not be the application's `TI_REDIS_URL` database, the client must be configured for exactly that target, and the database must be empty or already hold the suite's sentinel key.
 
 If you override `TI_TEST_DATABASE_URL` or `TI_TEST_REDIS_URL`, point them at disposable resources only. A refused target raises `UnsafeTestTargetError` before anything is changed.
 

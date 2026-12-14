@@ -76,7 +76,8 @@ def _clean_database(request: pytest.FixtureRequest) -> Iterator[None]:
     yield
     if "engine" in request.fixturenames:
         engine: Engine = request.getfixturevalue("engine")
-        truncate_tables(engine, USER_TABLES)
+        target = validate_database_url(TEST_DATABASE_URL, APPLICATION_TARGETS.database_url)
+        truncate_tables(engine, target.database, USER_TABLES)
 
 
 @pytest.fixture

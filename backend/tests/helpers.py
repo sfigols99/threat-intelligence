@@ -6,7 +6,7 @@ from collections.abc import Callable
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.targets import require_claimed_database
+from tests.targets import database_target, require_claimed_database
 from threat_intelligence.config import Settings
 from threat_intelligence.db import create_db_engine
 
@@ -70,7 +70,9 @@ def migrate(revision: str = "head", *, downgrade: bool = False) -> None:
         engine = create_db_engine(TEST_DATABASE_URL)
         try:
             with engine.connect() as connection:
-                require_claimed_database(connection, "downgrade the schema")
+                require_claimed_database(
+                    connection, database_target(TEST_DATABASE_URL).database, "downgrade the schema"
+                )
         finally:
             engine.dispose()
         command.downgrade(config, revision)
