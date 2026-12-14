@@ -28,14 +28,15 @@ Apply [development policy](.harness/policies/development.md), [security policy](
 
 ## Current development state
 
-Product definition and harness only; no application, package manager or Docker stack yet. FastAPI is the confirmed backend framework; see [ADR 0001](docs/adr/0001-backend-framework.md). Do not introduce Django or DRF. Use typed request/response schemas and explicit dependency-based authorization. The remaining proposed stack is Next.js/TypeScript, PostgreSQL and Celery/Redis; confirm remaining implementation choices before bootstrap. Do not assume the runtime exists.
+Phase 1 bootstrap: FastAPI backend (`backend/`, uv), Next.js frontend (`frontend/`, pnpm), PostgreSQL, Celery/Redis and Docker Compose. FastAPI is the confirmed backend framework ([ADR 0001](docs/adr/0001-backend-framework.md)); do not introduce Django or DRF. The stack, layout and authentication design are in [ADR 0002](docs/adr/0002-application-stack-and-layout.md) and [ADR 0003](docs/adr/0003-authentication-and-user-isolation.md). Use typed request/response schemas, explicit dependency-based authorization (`CurrentUser`) and owner-scoped queries with negative cross-user tests. Setup and commands are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-Available baseline commands:
-- `make harness-check`: validate repository harness files and required context.
-- `make test`: run harness unit tests.
-- `make check`: run both.
+Main commands (`make help` lists all):
+- `make harness`: validate harness files and run harness unit tests (standard library only).
+- `make check`: harness check, lint, type checks and tests. Backend tests need `make services`.
+- `make up`, `make smoke`, `make e2e`: run the Compose stack, smoke-test it and run Playwright against it.
+- `make audit`: dependency vulnerability audit.
 
-These are harness checks only, not product tests. The bootstrap PR must extend the commands and CI with real application checks.
+CI runs the same targets in `.github/workflows/ci.yml` and `.github/workflows/harness.yml`.
 
 ## Final handoff
 

@@ -1,8 +1,8 @@
 # Testing policy
 
-## Baseline (harness only)
+## Baseline
 
-Run make check from the repository root with Python 3.10+ and GNU Make. No third-party packages are needed. It validates required non-empty files and selected instruction references, then runs harness unit tests.
+`make harness` validates required harness files and selected instruction references, then runs the harness unit tests, using only Python 3.10+ and GNU Make. `make check` adds application lint, type checks and tests. `make up`, `make smoke` and `make e2e` exercise the running Compose stack. See docs/DEVELOPMENT.md for prerequisites.
 
 ## When application components are introduced
 
