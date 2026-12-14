@@ -1,7 +1,9 @@
 """Smoke-test a running local stack (``make up``) end to end, using only the standard library.
 
 Checks API readiness, the web app, sign-up/sign-in through the web proxy, the
-scheduler -> broker -> worker heartbeat, sign-out and cross-origin rejection.
+scheduler -> broker -> worker heartbeat, the vulnerability catalog and intelligence
+source status endpoints, sign-out and cross-origin rejection. It does not require any
+source to have been synchronized (CI runs with ingestion disabled).
 Creates one throwaway account. Only for local stacks; never point it at production.
 """
 
@@ -109,6 +111,26 @@ def run(api_url: str, web_url: str, timeout: float) -> None:
         raise SmokeTestError(f"unexpected user: {me!r}")
 
     wait_for("scheduler -> broker -> worker heartbeat", timeout, worker_ok)
+
+    catalog = expect(
+        "vulnerability catalog responds",
+        web.request("GET", "/api/v1/vulnerabilities?page_size=5"),
+        200,
+    )
+    if not isinstance(catalog.get("total"), int) or not isinstance(catalog.get("items"), list):
+        raise SmokeTestError(f"unexpected catalog response: {catalog!r}")
+    sources = expect(
+        "intelligence source status responds",
+        web.request("GET", "/api/v1/intelligence/sources"),
+        200,
+    )
+    nvd = next((source for source in sources if source.get("source") == "nvd"), None)
+    if nvd is None or nvd.get("freshness") not in {"fresh", "stale", "unknown"}:
+        raise SmokeTestError(f"unexpected source status: {sources!r}")
+    print(
+        f"info NVD enabled={nvd['enabled']} status={nvd['status']} "
+        f"freshness={nvd['freshness']} records={nvd['record_count']}"
+    )
 
     cross_site = {"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
     expect(
