@@ -7,7 +7,9 @@ from sqlalchemy import Engine, inspect
 from tests.helpers import migrate
 from threat_intelligence.accounts import models  # noqa: F401  (registers tables)
 from threat_intelligence.db import Base
+from threat_intelligence.ingestion import models as _ingestion_models  # noqa: F401
 from threat_intelligence.system.migrations import current_heads, expected_heads
+from threat_intelligence.vulnerabilities import models as _vulnerability_models  # noqa: F401
 
 
 def test_database_is_at_single_head(engine: Engine) -> None:
@@ -29,4 +31,15 @@ def test_downgrade_and_upgrade_roundtrip(engine: Engine) -> None:
     finally:
         migrate("head")
 
-    assert {"users", "user_sessions"} <= set(inspect(engine).get_table_names())
+    assert {
+        "users",
+        "user_sessions",
+        "vulnerabilities",
+        "vulnerability_source_records",
+        "vulnerability_cvss_metrics",
+        "vulnerability_weaknesses",
+        "vulnerability_references",
+        "vulnerability_affected_products",
+        "ingestion_runs",
+        "ingestion_source_states",
+    } <= set(inspect(engine).get_table_names())

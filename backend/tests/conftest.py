@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from redis import Redis
 from sqlalchemy import Engine, make_url, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from tests.helpers import (
     TEST_DATABASE_URL,
@@ -66,13 +66,26 @@ def _clean_database(request: pytest.FixtureRequest) -> Iterator[None]:
     if "engine" in request.fixturenames:
         engine: Engine = request.getfixturevalue("engine")
         with engine.begin() as conn:
-            conn.execute(text("TRUNCATE users, user_sessions RESTART IDENTITY CASCADE"))
+            conn.execute(
+                text(
+                    "TRUNCATE users, user_sessions, vulnerabilities,"
+                    " vulnerability_source_records, vulnerability_cvss_metrics,"
+                    " vulnerability_weaknesses, vulnerability_references,"
+                    " vulnerability_affected_products, ingestion_runs,"
+                    " ingestion_source_states RESTART IDENTITY CASCADE"
+                )
+            )
 
 
 @pytest.fixture
 def db(engine: Engine) -> Iterator[Session]:
     with create_session_factory(engine)() as session:
         yield session
+
+
+@pytest.fixture
+def session_factory(engine: Engine) -> sessionmaker[Session]:
+    return create_session_factory(engine)
 
 
 @pytest.fixture
