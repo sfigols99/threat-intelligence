@@ -1,0 +1,203 @@
+# Local development and evaluation stack. Not a production deployment.
+# Usage: cp .env.example .env && docker compose up --build --wait   (or: make up)
+name: threat-intelligence
+
+x-backend: &backend
+  build:
+    context: ./backend
+  image: threat-intelligence-backend:local
+  environment:
+    TI_ENVIRONMENT: ${TI_ENVIRONMENT:-development}
+    TI_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set in .env}:${POSTGRES_PASSWORD:?set in .env}@db:5432/${POSTGRES_DB:?set in .env}
+    TI_REDIS_URL: redis://redis:6379/0
+    TI_LOG_LEVEL: ${TI_LOG_LEVEL:-INFO}
+    TI_LOG_FORMAT: ${TI_LOG_FORMAT:-json}
+    TI_SESSION_TTL_HOURS: ${TI_SESSION_TTL_HOURS:-168}
+    TI_SESSION_COOKIE_SECURE: ${TI_SESSION_COOKIE_SECURE:-true}
+    TI_REGISTRATION_ENABLED: ${TI_REGISTRATION_ENABLED:-false}
+    TI_TRUSTED_ORIGINS: ${TI_TRUSTED_ORIGINS:-}
+    TI_WORKER_HEARTBEAT_INTERVAL_SECONDS: ${TI_WORKER_HEARTBEAT_INTERVAL_SECONDS:-60}
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${TI_DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # Append-only persistence keeps queued jobs across restarts.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    ports:
+      - "127.0.0.1:${TI_REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${TI_API_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *backend
+    command:
+      - celery
+      - --app=threat_intelligence.worker.app
+      - worker
+      - --loglevel=INFO
+      - --concurrency=2
+      - --without-gossip
+      - --without-mingle
+    healthcheck:
+      test: ["CMD-SHELL", "celery --app=threat_intelligence.worker.app inspect ping --destination \"celery@$${HOSTNAME}\" --timeout 5 > /dev/null"]
+      interval: 30s
+      timeout: 15s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  beat:
+    <<: *backend
+    # Exactly one scheduler instance; its state file lives on tmpfs.
+    command:
+      - celery
+      - --app=threat_intelligence.worker.app
+      - beat
+      - --loglevel=INFO
+      - --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        API_INTERNAL_URL: http://api:8000
+    image: threat-intelligence-web:local
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${TI_WEB_PORT:-3000}:3000"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=10001,gid=10001
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Disposable services for backend tests (`make test-services`): data on tmpfs, separate
+  # ports and test-only credentials that cannot authenticate against the services above.
+  test-db:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    profiles: [test]
+    environment:
+      POSTGRES_USER: ti_test
+      POSTGRES_PASSWORD: ti-test-password
+      POSTGRES_DB: threat_intelligence_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${TI_TEST_DB_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ti_test -d threat_intelligence_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  test-redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    profiles: [test]
+    command: ["redis-server", "--requirepass", "ti-test-redis-password", "--save", "", "--appendonly", "no"]
+    environment:
+      REDISCLI_AUTH: ti-test-redis-password
+    ports:
+      - "127.0.0.1:${TI_TEST_REDIS_PORT:-56379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  db-data:
+  redis-data:

@@ -1,6 +1,7 @@
 """Check the lightweight development harness without external dependencies."""
 
 from pathlib import Path
+import re
 import sys
 
 REQUIRED = (
@@ -16,7 +17,11 @@ REQUIRED = (
     "docs/MVP.md",
     "docs/ROADMAP.md",
     "docs/SECURITY-BOUNDARIES.md",
+    "docs/DEVELOPMENT.md",
     "docs/adr/README.md",
+    "docs/adr/0001-backend-framework.md",
+    "docs/adr/0002-application-stack-and-layout.md",
+    "docs/adr/0003-authentication-and-user-isolation.md",
     ".harness/policies/development.md",
     ".harness/policies/security.md",
     ".harness/policies/testing.md",
@@ -25,17 +30,30 @@ REQUIRED = (
     ".harness/workflows/review.md",
     ".github/pull_request_template.md",
     ".github/workflows/harness.yml",
+    ".github/workflows/ci.yml",
     "scripts/check_harness.py",
     "tests/harness/test_check_harness.py",
 )
 
 AGENT_REFERENCES = tuple(
     name for name in REQUIRED
-    if name.startswith(".harness/") or name in (
+    if name.startswith(".harness/") or name.startswith("docs/adr/0") or name in (
         "docs/PRODUCT.md", "docs/MVP.md", "docs/ROADMAP.md",
-        "docs/SECURITY-BOUNDARIES.md",
+        "docs/SECURITY-BOUNDARIES.md", "docs/DEVELOPMENT.md",
     )
 )
+
+# Markdown link targets: [text](target). External URLs and in-page anchors are skipped.
+LINK_PATTERN = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def local_link_targets(markdown: str) -> list[str]:
+    targets = []
+    for target in LINK_PATTERN.findall(markdown):
+        if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE) or target.startswith("#"):
+            continue
+        targets.append(target.split("#", 1)[0])
+    return targets
 
 
 def validate(root: Path) -> list[str]:
@@ -61,6 +79,9 @@ def validate(root: Path) -> list[str]:
         for name in AGENT_REFERENCES:
             if f"]({name})" not in contents["AGENTS.md"]:
                 errors.append(f"AGENTS.md must link to {name}")
+        for target in local_link_targets(contents["AGENTS.md"]):
+            if not (root / target).is_file():
+                errors.append(f"AGENTS.md links to a missing file: {target}")
     return errors
 
 

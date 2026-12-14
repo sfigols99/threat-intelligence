@@ -1,0 +1,72 @@
+[project]
+name = "threat-intelligence"
+version = "0.1.0"
+description = "Threat Intelligence API, ingestion workers and database migrations."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic>=1.20.1,<2",
+    "argon2-cffi>=25.1.0,<26",
+    "celery[redis]>=5.7.0,<6",
+    "email-validator>=2.4.0,<3",
+    "fastapi>=0.168.0,<0.169",
+    "psycopg[binary]>=3.3.10,<4",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16.4,<3",
+    "redis>=8.2.1,<9",
+    "sqlalchemy>=2.1.10,<2.2",
+    "uvicorn[standard]>=0.57.0,<0.58",
+]
+
+[dependency-groups]
+dev = [
+    "celery-types>=0.26.0",
+    "httpx2>=2.18.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = ">=0.11.32"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF", "PT", "DTZ", "TID", "ASYNC", "N",
+]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"src/threat_intelligence/migrations/**" = ["N999"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"
+packages = ["threat_intelligence", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+filterwarnings = ["error"]
