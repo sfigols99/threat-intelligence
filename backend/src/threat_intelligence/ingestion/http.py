@@ -126,6 +126,12 @@ class JsonSourceClient:
     def close(self) -> None:
         self._client.close()
 
+    def backoff(self, attempt: int) -> float:
+        """Sleep before retrying after ``attempt`` failed attempts; returns the delay."""
+        delay = self.retry.delay(attempt, self._rng)
+        self._sleep(delay)
+        return delay
+
     def get_json(self, params: Mapping[str, str | int]) -> Any:
         """Return the decoded JSON body, retrying transient failures a bounded number of times."""
         for attempt in range(1, self.retry.max_attempts + 1):

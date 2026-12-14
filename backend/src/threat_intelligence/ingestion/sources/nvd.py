@@ -12,7 +12,8 @@ or certified by NVD through this product.
 """
 
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
@@ -22,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from threat_intelligence.config import Settings
 from threat_intelligence.ingestion.connector import (
+    IncompleteResponseError,
     MalformedResponseError,
     RecordFailure,
     ResponseTooLargeError,
@@ -490,8 +492,35 @@ class NvdConnector:
         self._client.close()
 
     def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage:
+        """Fetch one page, retrying a page that ends the results early.
+
+        An empty page before ``totalResults`` is reached is retried at the same position
+        with bounded backoff. If it persists, :class:`IncompleteResponseError` is raised
+        so that the engine keeps its checkpoint instead of closing the window.
+        """
         if window.end - window.start > MAX_WINDOW:
             raise ValueError("window exceeds the NVD maximum date range")
+        attempts = self._client.retry.max_attempts
+        for attempt in range(1, attempts + 1):
+            payload = self._request(window, start_index)
+            try:
+                return self._parse_page(payload, start_index)
+            except IncompleteResponseError as error:
+                if attempt == attempts:
+                    raise IncompleteResponseError(f"{error} (after {attempt} attempts)") from None
+                delay = self._client.backoff(attempt)
+                logger.warning(
+                    "NVD returned an empty page before the end of the results; retrying",
+                    extra={
+                        "start_index": start_index,
+                        "attempt": attempt,
+                        "max_attempts": attempts,
+                        "retry_in_seconds": round(delay, 2),
+                    },
+                )
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _request(self, window: SyncWindow, start_index: int) -> Any:
         while True:
             params: dict[str, str | int] = {
                 "lastModStartDate": format_timestamp(window.start),
@@ -500,8 +529,7 @@ class NvdConnector:
                 "resultsPerPage": self.results_per_page,
             }
             try:
-                payload = self._client.get_json(params)
-                break
+                return self._client.get_json(params)
             except ResponseTooLargeError:
                 # Retry the same position with smaller pages rather than stalling forever.
                 if self.results_per_page <= MIN_RESULTS_PER_PAGE:
@@ -511,7 +539,6 @@ class NvdConnector:
                     "NVD response too large; reducing page size",
                     extra={"results_per_page": self.results_per_page},
                 )
-        return self._parse_page(payload, start_index)
 
     def _parse_page(self, payload: Any, start_index: int) -> SourcePage:
         try:
@@ -529,8 +556,14 @@ class NvdConnector:
             except RecordValidationError as error:
                 failures.append(RecordFailure(error.record_id, error.reason))
         item_count = len(page.vulnerabilities)
+        if item_count == 0 and start_index < page.total_results:
+            # Closing the window here would advance the cursor past unread records.
+            raise IncompleteResponseError(
+                "the source returned no records before the end of the result set"
+            )
         next_index = start_index + item_count
-        done = item_count == 0 or next_index >= page.total_results
+        # An empty page at or past the end (including an empty window) completes it.
+        done = next_index >= page.total_results
         return SourcePage(
             records=tuple(records),
             failures=tuple(failures),
@@ -546,6 +579,7 @@ def create_nvd_connector(
     transport: httpx2.BaseTransport | None = None,
     rate_limiter: MinIntervalRateLimiter | None = None,
     retry: RetryPolicy | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> NvdConnector:
     api_key = settings.nvd_api_key.get_secret_value() if settings.nvd_api_key else None
     interval = REQUEST_INTERVAL_WITH_KEY if api_key else REQUEST_INTERVAL_WITHOUT_KEY
@@ -558,5 +592,6 @@ def create_nvd_connector(
         retry=retry or RetryPolicy(max_attempts=settings.nvd_max_attempts),
         headers={API_KEY_HEADER: api_key} if api_key else None,
         transport=transport,
+        sleep=sleep,
     )
     return NvdConnector(client, settings.nvd_results_per_page)

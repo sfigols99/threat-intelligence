@@ -4,24 +4,32 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session, sessionmaker
 
 from tests.helpers import make_settings
 from tests.ingestion_helpers import (
+    FakeClock,
     FakeMonotonic,
     RecordingHandler,
     fixture_item,
     json_response,
+    make_item,
     nvd_page,
 )
 from threat_intelligence.ingestion.connector import (
+    IncompleteResponseError,
     MalformedResponseError,
     ResponseTooLargeError,
     SourceUnavailableError,
     SyncWindow,
 )
+from threat_intelligence.ingestion.engine import SyncOptions, synchronize_source
 from threat_intelligence.ingestion.http import MinIntervalRateLimiter, RetryPolicy
+from threat_intelligence.ingestion.models import IngestionSourceState, RunStatus, RunTrigger
 from threat_intelligence.ingestion.sources import nvd
 from threat_intelligence.ingestion.sources.nvd import NvdConnector, create_nvd_connector
+from threat_intelligence.vulnerabilities.models import Vulnerability
 
 WINDOW = SyncWindow(
     datetime(2099, 1, 1, tzinfo=UTC), datetime(2099, 1, 31, 23, 59, 59, 999000, tzinfo=UTC)
@@ -29,14 +37,20 @@ WINDOW = SyncWindow(
 
 
 def _connector(
-    handler: RecordingHandler, *, api_key: str | None = None, results_per_page: int = 100
+    handler: RecordingHandler,
+    *,
+    api_key: str | None = None,
+    results_per_page: int = 100,
+    max_attempts: int = 2,
+    clock: FakeMonotonic | None = None,
 ) -> NvdConnector:
-    clock = FakeMonotonic()
+    clock = clock or FakeMonotonic()
     return create_nvd_connector(
         make_settings(nvd_api_key=api_key, nvd_results_per_page=results_per_page),
         transport=httpx2.MockTransport(handler),
         rate_limiter=MinIntervalRateLimiter(0, clock=clock, sleep=clock.sleep),
-        retry=RetryPolicy(max_attempts=2, backoff_base=0, backoff_max=0),
+        retry=RetryPolicy(max_attempts=max_attempts, backoff_base=6.0, backoff_max=30.0),
+        sleep=clock.sleep,
     )
 
 
@@ -99,13 +113,120 @@ def test_pagination_reports_next_index_until_total() -> None:
     assert handler.requests[1].url.params["startIndex"] == "4"
 
 
-def test_empty_page_ends_the_window_even_if_total_is_larger() -> None:
-    handler = RecordingHandler([json_response(nvd_page([], start_index=10, total=50))])
+def test_empty_page_before_the_end_is_retried_until_records_arrive() -> None:
+    clock = FakeMonotonic()
+    handler = RecordingHandler(
+        [
+            json_response(nvd_page([], start_index=10, total=50)),
+            json_response(nvd_page([fixture_item("cve_full")], start_index=10, total=50)),
+        ]
+    )
 
-    page = _connector(handler).fetch_page(WINDOW, 10)
+    page = _connector(handler, clock=clock, max_attempts=3).fetch_page(WINDOW, 10)
 
-    assert page.records == ()
+    assert [record.cve_id for record in page.records] == ["CVE-2099-0001"]
+    assert page.next_start_index == 11
+    assert [r.url.params["startIndex"] for r in handler.requests] == ["10", "10"]
+    # One bounded backoff (6 s with jitter between 50 % and 100 %) before the retry.
+    (delay,) = clock.sleeps
+    assert 3.0 <= delay <= 6.0
+
+
+def test_persistent_empty_page_before_the_end_never_closes_the_window() -> None:
+    clock = FakeMonotonic()
+    handler = RecordingHandler(
+        [json_response(nvd_page([], start_index=10, total=50)) for _ in range(3)]
+    )
+
+    with pytest.raises(IncompleteResponseError) as error:
+        _connector(handler, clock=clock, max_attempts=3).fetch_page(WINDOW, 10)
+
+    assert error.value.retryable is True
+    assert error.value.code == "incomplete_response"
+    assert "(after 3 attempts)" in str(error.value)
+    assert [r.url.params["startIndex"] for r in handler.requests] == ["10", "10", "10"]
+    assert len(clock.sleeps) == 2
+
+
+def test_genuinely_empty_window_is_complete_without_retry() -> None:
+    handler = RecordingHandler([json_response(nvd_page([], start_index=0, total=0))])
+
+    page = _connector(handler).fetch_page(WINDOW, 0)
+
+    assert (page.records, page.next_start_index, page.total_results) == ((), None, 0)
+    assert len(handler.requests) == 1
+
+
+@pytest.mark.parametrize(("start_index", "total"), [(50, 50), (60, 50)])
+def test_empty_page_at_or_past_the_end_completes_the_window(start_index: int, total: int) -> None:
+    # Past the end happens when records leave the window between pages (they were modified
+    # again); the next window, which starts at this window's end, picks them up.
+    handler = RecordingHandler([json_response(nvd_page([], start_index=start_index, total=total))])
+
+    page = _connector(handler).fetch_page(WINDOW, start_index)
+
     assert page.next_start_index is None
+    assert len(handler.requests) == 1
+
+
+def test_short_page_before_the_end_continues_at_the_next_index() -> None:
+    handler = RecordingHandler(
+        [json_response(nvd_page([fixture_item("cve_minimal")], start_index=0, total=3))]
+    )
+
+    page = _connector(handler).fetch_page(WINDOW, 0)
+
+    assert page.next_start_index == 1
+
+
+def test_engine_keeps_its_checkpoint_when_a_window_ends_early(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    """Regression: an inconsistent empty page must not advance the cursor."""
+    items = [make_item(f"CVE-2099-{4000 + i}") for i in range(4)]
+    handler = RecordingHandler(
+        [
+            json_response(nvd_page(items[:2], start_index=0, total=4)),
+            json_response(nvd_page([], start_index=2, total=4)),
+            json_response(nvd_page([], start_index=2, total=4)),
+        ]
+    )
+    options = SyncOptions(
+        trigger=RunTrigger.MANUAL, initial_window=timedelta(days=30), budget_seconds=600
+    )
+
+    failed = synchronize_source(
+        engine=engine,
+        session_factory=session_factory,
+        connector=_connector(handler),
+        options=options,
+        clock=FakeClock(),
+    )
+
+    assert (failed.status, failed.error_code, failed.retryable) == (
+        RunStatus.FAILED,
+        "incomplete_response",
+        True,
+    )
+    state = db.get_one(IngestionSourceState, "nvd")
+    assert state.synced_through is None
+    assert state.checkpoint is not None
+    assert state.checkpoint["start_index"] == 2
+
+    handler.responses.append(json_response(nvd_page(items[2:], start_index=2, total=4)))
+    recovered = synchronize_source(
+        engine=engine,
+        session_factory=session_factory,
+        connector=_connector(handler),
+        options=options,
+        clock=FakeClock(),
+    )
+
+    assert recovered.status == RunStatus.SUCCEEDED
+    assert handler.requests[-1].url.params["startIndex"] == "2"
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(Vulnerability)) == 4
+    assert db.get_one(IngestionSourceState, "nvd").synced_through is not None
 
 
 def test_malformed_records_are_isolated_from_the_page() -> None:

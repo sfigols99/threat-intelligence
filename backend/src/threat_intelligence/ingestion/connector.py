@@ -94,3 +94,13 @@ class ResponseTooLargeError(SourceError):
     """The response exceeded the configured size limit."""
 
     code = "response_too_large"
+
+
+class IncompleteResponseError(SourceError):
+    """The source returned no records before the end of the result set it reported.
+
+    Transient: the position is retried, and the window is never closed on such a page.
+    """
+
+    code = "incomplete_response"
+    retryable = True
