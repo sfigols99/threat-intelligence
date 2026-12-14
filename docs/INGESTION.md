@@ -24,7 +24,7 @@ Records that fail validation, or that the database rejects for their content (a 
 
 Anything else never skips data:
 
-- **Database errors** (lost connection, deadlock, timeout): the whole page is rolled back together with its checkpoint, and the run fails as `storage_unavailable`. The task retries it, and any later run resumes from the last stored page.
+- **Database errors** (lost connection, deadlock, timeout): the run fails as `storage_unavailable` and the task retries from the position stored in PostgreSQL. If the page transaction rolls back, its records, checkpoint and counters stay as they were before the transaction. If PostgreSQL committed the page but the worker lost the acknowledgement, its records, checkpoint and counters are already durable, and the retry resumes from the committed position.
 - **An empty page before the end of the results:** NVD reports more results (`totalResults`) than it returns. The connector retries the same position with backoff. If this persists, the run fails as `incomplete_response` and keeps its checkpoint. The window is never closed on such a page.
 
 Run statistics count only committed writes. Each page's counts are stored in the same transaction as its records and checkpoint, and those stored totals are what the run reports.
@@ -91,7 +91,7 @@ A failing source never removes collected data: the catalog stays available and f
 | --- | --- |
 | `failed` with `source_unavailable` | Timeouts, connection errors, rate limiting or NVD outages after all retries. The task retries twice, then the next scheduled run continues from the checkpoint. Check outbound HTTPS access from the worker to `services.nvd.nist.gov`. |
 | `failed` with `request_rejected` | NVD refused the request (for example HTTP 404 for an invalid API key or parameter). Check `TI_NVD_API_KEY`. Not retried automatically. |
-| `failed` with `storage_unavailable` | The database failed while storing a page (connection lost, deadlock, timeout). The page was rolled back and nothing was skipped. The task retries twice, then the next scheduled run resumes from the last stored page. Check the database and the worker logs (`error_type` and `sqlstate`). |
+| `failed` with `storage_unavailable` | The database failed while storing a page (connection lost, deadlock, timeout). The task retries twice from the position stored in PostgreSQL. If both retries fail, the next scheduled run uses that same persisted state. Check the database and the worker logs (`error_type` and `sqlstate`). |
 | `failed` with `incomplete_response` | NVD returned an empty page before reaching the `totalResults` it reported, on every attempt. The checkpoint is kept; the task retries and later runs resume at the same position. |
 | `failed` with `malformed_response` or `response_too_large` | The response did not match the documented format or exceeded 64 MiB even at 50 records per page. Report it; the next run retries the same page. |
 | `interrupted` | The worker stopped or hit its time limit. The next run marks the old run interrupted and resumes from the checkpoint. |
