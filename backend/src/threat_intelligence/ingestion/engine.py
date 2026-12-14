@@ -16,6 +16,11 @@ One run of :func:`synchronize_source`:
 Records are upserted idempotently (see ``vulnerabilities.store``), so re-reading a page
 after an interruption, or overlapping windows, never duplicates data. A failed run
 leaves previously collected data untouched.
+
+Only permanent data errors skip a single record (see :data:`PERMANENT_RECORD_ERRORS`).
+Any other database error is treated as transient: the whole page is rolled back, the
+last committed checkpoint is kept and the run fails as retryable, so no record can be
+lost behind an advanced cursor.
 """
 
 import hashlib
@@ -30,7 +35,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, text, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from threat_intelligence.ingestion.connector import (
@@ -58,6 +63,19 @@ LOCK_NAMESPACE = "threat_intelligence.ingestion"
 MAX_FAILURE_SAMPLES = 20
 MAX_ERROR_MESSAGE_LENGTH = 500
 INTERRUPTED_MESSAGE = "The worker stopped before the run finished; the next run resumes it."
+STORAGE_ERROR_MESSAGE = (
+    "A database error interrupted the run; the next run resumes from the last stored page."
+)
+
+# Errors caused by the record itself, which would recur on every attempt: constraint
+# violations (IntegrityError), values the database rejects (DataError) and identifier
+# collisions. Only these skip a record. Concurrent writers cannot cause them: each source
+# is written under its own lock and canonical rows are created with ON CONFLICT DO NOTHING.
+PERMANENT_RECORD_ERRORS: tuple[type[Exception], ...] = (
+    IntegrityError,
+    DataError,
+    CanonicalConflictError,
+)
 
 
 def utcnow() -> datetime:
@@ -219,14 +237,14 @@ class _Run:
         sync_end = self._start()
         started = self.monotonic()
         status = RunStatus.SUCCEEDED
-        error: SourceError | None = None
+        retryable = False
         error_code: str | None = None
         error_message: str | None = None
         more_work = False
         try:
             more_work = self._sync_until(sync_end, started)
         except SourceError as exc:
-            status, error = RunStatus.FAILED, exc
+            status, retryable = RunStatus.FAILED, exc.retryable
             error_code, error_message = exc.code, str(exc)
             logger.warning(
                 "source synchronization failed",
@@ -236,6 +254,14 @@ class _Run:
             status = RunStatus.INTERRUPTED
             error_code, error_message = "time_limit", "The run reached its time limit."
             logger.warning("synchronization interrupted", extra={"source": self.source})
+        except SQLAlchemyError as exc:
+            # The failed page was rolled back with its checkpoint; nothing was skipped.
+            status, retryable = RunStatus.FAILED, True
+            error_code, error_message = "storage_unavailable", STORAGE_ERROR_MESSAGE
+            logger.warning(
+                "storage failed during synchronization",
+                extra={"source": self.source, "run_id": str(self.run_id), **_db_error_fields(exc)},
+            )
         except Exception:
             status = RunStatus.FAILED
             error_code, error_message = "internal_error", "Unexpected error; see worker logs."
@@ -265,7 +291,7 @@ class _Run:
             status=status.value,
             run_id=self.run_id,
             more_work_remaining=more_work,
-            retryable=error.retryable if error else False,
+            retryable=retryable,
             error_code=error_code,
             counters=self.counters,
         )
@@ -358,7 +384,8 @@ class _Run:
                 try:
                     with db.begin_nested():
                         outcomes[upsert_source_vulnerability(db, record, fetched_at)] += 1
-                except (SQLAlchemyError, CanonicalConflictError) as exc:
+                except PERMANENT_RECORD_ERRORS as exc:
+                    # Any other error propagates: the page and its checkpoint roll back.
                     failures.append(
                         RecordFailure(
                             record.source_record_id, f"storage error: {type(exc).__name__}"
@@ -366,7 +393,11 @@ class _Run:
                     )
                     logger.warning(
                         "could not store record",
-                        extra={"source": self.source, "record_id": record.source_record_id},
+                        extra={
+                            "source": self.source,
+                            "record_id": record.source_record_id,
+                            **_db_error_fields(exc),
+                        },
                     )
             for failure in failures:
                 self.counters.record_failure(failure)
@@ -447,6 +478,16 @@ class _Run:
         except SQLAlchemyError:
             # The run stays "running" and is marked interrupted by the next run.
             logger.exception("could not record the end of a run", extra={"source": self.source})
+
+
+def _db_error_fields(exc: Exception) -> dict[str, str | None]:
+    """Error class and SQLSTATE only: messages can contain statement parameters (record data)."""
+    original = getattr(exc, "orig", None)
+    return {
+        "error_type": type(exc).__name__,
+        "driver_error_type": type(original).__name__ if original is not None else None,
+        "sqlstate": getattr(original, "sqlstate", None),
+    }
 
 
 def _parse_checkpoint(checkpoint: dict[str, Any] | None) -> tuple[SyncWindow, int] | None:

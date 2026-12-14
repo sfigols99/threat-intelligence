@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.ingestion_helpers import (
@@ -19,6 +20,7 @@ from tests.ingestion_helpers import (
     fixture_item,
     make_item,
 )
+from threat_intelligence.ingestion import engine as engine_module
 from threat_intelligence.ingestion.engine import (
     SKIPPED,
     SyncOptions,
@@ -33,7 +35,9 @@ from threat_intelligence.ingestion.models import (
     RunStatus,
     RunTrigger,
 )
+from threat_intelligence.vulnerabilities.domain import SourceVulnerability
 from threat_intelligence.vulnerabilities.models import Vulnerability, VulnerabilitySourceRecord
+from threat_intelligence.vulnerabilities.store import UpsertOutcome, upsert_source_vulnerability
 
 INITIAL_WINDOW = timedelta(days=30)
 
@@ -447,3 +451,139 @@ def test_run_emits_structured_logs_without_record_content(
     skipped = next(r for r in caplog.records if r.getMessage() == "skipped invalid source record")
     assert skipped.__dict__["record_id"] == "CVE-2099-1001"
     assert "SECRET-CONTENT" not in caplog.text
+
+
+# --- Storage failures -------------------------------------------------------------------
+
+
+def _fail_upsert(
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    *,
+    record_id: str | None = None,
+    times: int = 1,
+) -> list[str]:
+    """Make the engine's upsert raise ``error`` (for one record id, or the first calls)."""
+    attempts: list[str] = []
+    remaining = [times]
+
+    def failing(db: Session, record: SourceVulnerability, fetched_at: Any) -> UpsertOutcome:
+        attempts.append(record.source_record_id)
+        matches = record_id is None or record.source_record_id == record_id
+        if matches and remaining[0] > 0:
+            remaining[0] -= 1
+            raise error
+        return upsert_source_vulnerability(db, record, fetched_at)
+
+    monkeypatch.setattr(engine_module, "upsert_source_vulnerability", failing)
+    return attempts
+
+
+def _operational_error() -> OperationalError:
+    return OperationalError("INSERT ...", {}, Exception("server closed the connection"))
+
+
+def test_transient_storage_failure_keeps_checkpoint_and_recovers_after_overlap(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: a transient write failure must never let the cursor pass the records."""
+    connector = FakeConnector(records=_items(2), page_size=5)
+    clock = FakeClock()
+    attempts = _fail_upsert(monkeypatch, _operational_error(), record_id="CVE-2099-1001")
+
+    failed = _sync(engine, session_factory, connector, clock)
+
+    assert failed.status == RunStatus.FAILED
+    assert failed.retryable is True
+    assert failed.error_code == "storage_unavailable"
+    assert attempts == ["CVE-2099-1000", "CVE-2099-1001"]
+    # The whole page rolled back, including the record written before the failure.
+    assert _ids(db) == []
+    state = _state(db)
+    assert (state.synced_through, state.checkpoint) == (None, None)
+    (run,) = _runs(db)
+    assert (run.status, run.error_code) == (RunStatus.FAILED, "storage_unavailable")
+    assert run.records_failed == 0
+    assert run.error_message is not None
+    assert "server closed" not in run.error_message
+
+    # Well beyond the one-hour overlap: a cursor advanced by the failed run would miss both.
+    clock.advance(timedelta(hours=3))
+    recovered = _sync(engine, session_factory, connector, clock)
+
+    assert recovered.status == RunStatus.SUCCEEDED
+    assert recovered.counters.created == 2
+    assert _ids(db) == ["CVE-2099-1000", "CVE-2099-1001"]
+    assert db.scalar(select(func.count()).select_from(VulnerabilitySourceRecord)) == 2
+    assert _state(db).synced_through == clock.now
+
+
+def test_transient_failure_on_a_later_page_resumes_at_that_page(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connector = FakeConnector(records=_items(4), page_size=2)
+    _fail_upsert(monkeypatch, _operational_error(), record_id="CVE-2099-1002")
+
+    failed = _sync(engine, session_factory, connector)
+
+    assert failed.error_code == "storage_unavailable"
+    assert _ids(db) == ["CVE-2099-1000", "CVE-2099-1001"]
+    checkpoint = _state(db).checkpoint
+    assert checkpoint is not None
+    assert checkpoint["start_index"] == 2
+
+    connector.calls.clear()
+    recovered = _sync(engine, session_factory, connector)
+
+    assert recovered.status == RunStatus.SUCCEEDED
+    assert connector.calls[0][1] == 2
+    assert len(_ids(db)) == 4
+
+
+def test_permanent_data_error_skips_only_that_record(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = DataError("INSERT ...", {}, Exception("value too long for type"))
+    _fail_upsert(monkeypatch, error, record_id="CVE-2099-1001")
+
+    result = _sync(engine, session_factory, FakeConnector(records=_items(3), page_size=5))
+
+    assert result.status == RunStatus.PARTIALLY_SUCCEEDED
+    assert result.retryable is False
+    assert _ids(db) == ["CVE-2099-1000", "CVE-2099-1002"]
+    (run,) = _runs(db)
+    assert (run.records_created, run.records_failed) == (2, 1)
+    assert run.failure_samples == [
+        {"record_id": "CVE-2099-1001", "reason": "storage error: DataError"}
+    ]
+    # A permanent error must not block progress.
+    assert _state(db).synced_through == NOW
+
+
+def test_storage_failure_logs_no_statement_details(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    error = OperationalError("INSERT secret-statement", {"p": "SECRET-PARAM"}, Exception("x"))
+    _fail_upsert(monkeypatch, error)
+
+    with caplog.at_level(logging.INFO, logger="threat_intelligence"):
+        _sync(engine, session_factory, FakeConnector(records=_items(1)))
+
+    failure = next(
+        r for r in caplog.records if r.getMessage() == "storage failed during synchronization"
+    )
+    assert failure.__dict__["error_type"] == "OperationalError"
+    assert "SECRET-PARAM" not in caplog.text
+    assert "secret-statement" not in caplog.text
