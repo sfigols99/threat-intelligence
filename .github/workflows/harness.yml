@@ -18,4 +18,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate harness and run tests
-        run: make check
+        run: make harness
