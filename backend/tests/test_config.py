@@ -17,6 +17,9 @@ def test_defaults_are_secure(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.registration_enabled is False
     assert settings.trusted_origins == ()
     assert settings.environment == "development"
+    # No outbound requests to intelligence sources unless explicitly enabled.
+    assert settings.nvd_enabled is False
+    assert settings.nvd_api_key is None
 
 
 def test_secrets_are_hidden_from_repr() -> None:
@@ -60,9 +63,31 @@ def test_required_values_must_be_provided(monkeypatch: pytest.MonkeyPatch) -> No
     assert {error["loc"][0] for error in excinfo.value.errors()} == {"database_url", "redis_url"}
 
 
+def test_nvd_api_key_is_optional_and_hidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TI_NVD_API_KEY", "   ")
+    assert Settings.model_validate(BASE).nvd_api_key is None
+
+    monkeypatch.setenv("TI_NVD_API_KEY", "nvd-secret-key")
+    settings = Settings.model_validate(BASE)
+
+    assert settings.nvd_api_key is not None
+    assert settings.nvd_api_key.get_secret_value() == "nvd-secret-key"
+    assert "nvd-secret-key" not in repr(settings)
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("session_ttl_hours", 0), ("session_ttl_hours", 24 * 31), ("log_level", "TRACE")],
+    [
+        ("session_ttl_hours", 0),
+        ("session_ttl_hours", 24 * 31),
+        ("log_level", "TRACE"),
+        ("nvd_sync_interval_minutes", 119),
+        ("nvd_initial_sync_days", 0),
+        ("nvd_results_per_page", 2001),
+        ("nvd_request_timeout_seconds", 0),
+        ("nvd_max_attempts", 11),
+        ("ingestion_run_budget_seconds", 3000),
+    ],
 )
 def test_rejects_out_of_range_values(field: str, value: object) -> None:
     with pytest.raises(ValidationError):

@@ -1,0 +1,148 @@
+{
+  "cve": {
+    "id": "CVE-2099-0001",
+    "sourceIdentifier": "security@example-vendor.test",
+    "published": "2099-01-10T15:15:08.427",
+    "lastModified": "2099-02-01T09:30:00.120",
+    "vulnStatus": "Analyzed",
+    "cveTags": [],
+    "descriptions": [
+      {"lang": "en", "value": "SQL injection in the Example Widget Server admin console allows remote attackers to read arbitrary data.\u0000"},
+      {"lang": "es", "value": "Inyección SQL en Example Widget Server."}
+    ],
+    "metrics": {
+      "cvssMetricV40": [
+        {
+          "source": "security@example-vendor.test",
+          "type": "Secondary",
+          "cvssData": {
+            "version": "4.0",
+            "vectorString": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+            "baseScore": 8.7,
+            "baseSeverity": "HIGH"
+          }
+        }
+      ],
+      "cvssMetricV31": [
+        {
+          "source": "nvd@nist.gov",
+          "type": "Primary",
+          "cvssData": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "baseScore": 9.8,
+            "baseSeverity": "CRITICAL"
+          },
+          "exploitabilityScore": 3.9,
+          "impactScore": 5.9
+        },
+        {
+          "source": "security@example-vendor.test",
+          "type": "Secondary",
+          "cvssData": {
+            "version": "3.1",
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:N/A:N",
+            "baseScore": 4.9,
+            "baseSeverity": "MEDIUM"
+          },
+          "exploitabilityScore": 1.2,
+          "impactScore": 3.6
+        }
+      ],
+      "cvssMetricV30": [
+        {
+          "source": "nvd@nist.gov",
+          "type": "Primary",
+          "cvssData": {
+            "version": "3.0",
+            "vectorString": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "baseScore": 9.8,
+            "baseSeverity": "CRITICAL"
+          }
+        }
+      ],
+      "cvssMetricV2": [
+        {
+          "source": "nvd@nist.gov",
+          "type": "Primary",
+          "cvssData": {
+            "version": "2.0",
+            "vectorString": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+            "baseScore": 7.5
+          },
+          "baseSeverity": "HIGH",
+          "exploitabilityScore": 10.0,
+          "impactScore": 6.4
+        }
+      ]
+    },
+    "weaknesses": [
+      {
+        "source": "nvd@nist.gov",
+        "type": "Primary",
+        "description": [{"lang": "en", "value": "CWE-89"}]
+      },
+      {
+        "source": "security@example-vendor.test",
+        "type": "Secondary",
+        "description": [
+          {"lang": "en", "value": "CWE-89"},
+          {"lang": "en", "value": "NVD-CWE-noinfo"},
+          {"lang": "en", "value": "not a cwe"}
+        ]
+      }
+    ],
+    "configurations": [
+      {
+        "operator": "AND",
+        "nodes": [
+          {
+            "operator": "OR",
+            "negate": false,
+            "cpeMatch": [
+              {
+                "vulnerable": true,
+                "criteria": "cpe:2.3:a:example_vendor:widget_server:*:*:*:*:*:*:*:*",
+                "versionStartIncluding": "2.0.0",
+                "versionEndExcluding": "2.4.7",
+                "matchCriteriaId": "11111111-2222-3333-4444-555555555555"
+              },
+              {
+                "vulnerable": true,
+                "criteria": "cpe:2.3:a:example_vendor:widget\\:server_plus:3.0:*:*:*:*:*:*:*",
+                "matchCriteriaId": "66666666-7777-8888-9999-000000000000"
+              }
+            ]
+          },
+          {
+            "operator": "OR",
+            "negate": false,
+            "cpeMatch": [
+              {
+                "vulnerable": false,
+                "criteria": "cpe:2.3:o:example_os_vendor:example_os:-:*:*:*:*:*:*:*",
+                "matchCriteriaId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "references": [
+      {
+        "url": "https://advisories.example-vendor.test/2099/0001",
+        "source": "security@example-vendor.test",
+        "tags": ["Vendor Advisory", "Patch"]
+      },
+      {
+        "url": "http://www.example.org/archive/widget-sqli.txt",
+        "source": "cve@example.org",
+        "tags": []
+      },
+      {
+        "url": "javascript:alert(document.cookie)",
+        "source": "cve@example.org"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "cve": {
+    "id": "CVE-2099-0003",
+    "sourceIdentifier": "cve@example.org",
+    "published": "2099-01-05T12:00:00.000",
+    "lastModified": "2099-01-25T12:00:00.000",
+    "vulnStatus": "Rejected",
+    "descriptions": [
+      {"lang": "en", "value": "Rejected reason: This candidate was withdrawn by its CNA. Further investigation showed that it was not a security issue."}
+    ],
+    "metrics": {},
+    "references": []
+  }
+}

@@ -29,6 +29,28 @@ class Settings(BaseSettings):
 
     worker_heartbeat_interval_seconds: int = Field(default=60, ge=5, le=3600)
 
+    # NVD CVE API 2.0 connector. Disabled unless explicitly enabled, so that no outbound
+    # requests are made by default (tests, CI). The API key is optional.
+    nvd_enabled: bool = False
+    nvd_api_key: SecretStr | None = None
+    nvd_initial_sync_days: int = Field(default=30, ge=1, le=3650)
+    # NVD asks clients not to poll for updates more than once every two hours.
+    nvd_sync_interval_minutes: int = Field(default=120, ge=120, le=7 * 24 * 60)
+    nvd_results_per_page: int = Field(default=1000, ge=50, le=2000)
+    nvd_request_timeout_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
+    nvd_max_attempts: int = Field(default=5, ge=1, le=10)
+
+    # Wall-clock budget for one ingestion task. Longer synchronizations checkpoint and
+    # continue in a follow-up task, which keeps every task below the Celery time limits.
+    ingestion_run_budget_seconds: int = Field(default=1800, ge=60, le=2400)
+
+    @field_validator("nvd_api_key", mode="before")
+    @classmethod
+    def _empty_key_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("trusted_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
