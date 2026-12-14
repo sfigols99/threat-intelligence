@@ -1,0 +1,449 @@
+"""Synchronization engine: windows, incremental sync, checkpoints, recovery and locking."""
+
+import logging
+import threading
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from tests.ingestion_helpers import (
+    NOW,
+    FakeClock,
+    FakeConnector,
+    FakeMonotonic,
+    TransientError,
+    fail_on_call,
+    fixture_item,
+    make_item,
+)
+from threat_intelligence.ingestion.engine import (
+    SKIPPED,
+    SyncOptions,
+    SyncResult,
+    is_source_locked,
+    source_lock,
+    synchronize_source,
+)
+from threat_intelligence.ingestion.models import (
+    IngestionRun,
+    IngestionSourceState,
+    RunStatus,
+    RunTrigger,
+)
+from threat_intelligence.vulnerabilities.models import Vulnerability, VulnerabilitySourceRecord
+
+INITIAL_WINDOW = timedelta(days=30)
+
+
+def _options(**overrides: object) -> SyncOptions:
+    values: dict[str, object] = {
+        "trigger": RunTrigger.MANUAL,
+        "initial_window": INITIAL_WINDOW,
+        "budget_seconds": 3600,
+    }
+    values.update(overrides)
+    return SyncOptions(**values)  # type: ignore[arg-type]
+
+
+def _sync(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    connector: FakeConnector,
+    clock: FakeClock | None = None,
+    monotonic: FakeMonotonic | None = None,
+    **options: object,
+) -> SyncResult:
+    return synchronize_source(
+        engine=engine,
+        session_factory=session_factory,
+        connector=connector,
+        options=_options(**options),
+        clock=clock or FakeClock(),
+        monotonic=monotonic or FakeMonotonic(),
+    )
+
+
+def _state(db: Session) -> IngestionSourceState:
+    db.expire_all()
+    return db.get_one(IngestionSourceState, "nvd")
+
+
+def _runs(db: Session) -> list[IngestionRun]:
+    db.expire_all()
+    return list(db.scalars(select(IngestionRun).order_by(IngestionRun.started_at)))
+
+
+def _ids(db: Session) -> list[str]:
+    return list(db.scalars(select(Vulnerability.canonical_id).order_by(Vulnerability.canonical_id)))
+
+
+def _items(count: int, *, modified_days_ago: float = 1) -> list[dict[str, Any]]:
+    return [
+        make_item(f"CVE-2099-{1000 + i}", last_modified=NOW - timedelta(days=modified_days_ago))
+        for i in range(count)
+    ]
+
+
+def test_initial_sync_uses_configured_window_and_paginates(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(5), page_size=2)
+
+    result = _sync(engine, session_factory, connector)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert [index for _, index in connector.calls] == [0, 2, 4]
+    window = connector.calls[0][0]
+    assert (window.start, window.end) == (NOW - INITIAL_WINDOW, NOW)
+    assert _ids(db) == [f"CVE-2099-{1000 + i}" for i in range(5)]
+    state = _state(db)
+    assert state.synced_through == NOW
+    assert state.checkpoint is None
+    assert state.last_success_at == NOW
+    (run,) = _runs(db)
+    assert run.status == RunStatus.SUCCEEDED
+    assert run.trigger == RunTrigger.MANUAL
+    assert (run.pages_fetched, run.records_processed, run.records_created) == (3, 5, 5)
+    assert (run.window_start, run.window_end) == (NOW - INITIAL_WINDOW, NOW)
+    assert run.finished_at == NOW
+    assert run.duration_ms is not None
+
+
+def test_records_outside_the_initial_window_are_not_requested(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    old = make_item("CVE-2099-0999", last_modified=NOW - timedelta(days=45))
+    connector = FakeConnector(records=[old, *_items(1)])
+
+    _sync(engine, session_factory, connector)
+
+    assert _ids(db) == ["CVE-2099-1000"]
+
+
+def test_long_initial_window_is_split_into_source_sized_windows(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(
+        records=[
+            make_item("CVE-2099-2000", last_modified=NOW - timedelta(days=200)),
+            make_item("CVE-2099-2001", last_modified=NOW - timedelta(days=10)),
+        ]
+    )
+
+    _sync(engine, session_factory, connector, initial_window=timedelta(days=250))
+
+    windows = [window for window, _ in connector.calls]
+    assert all(w.end - w.start <= connector.max_window for w in windows)
+    assert windows[0].start == NOW - timedelta(days=250)
+    assert windows[-1].end == NOW
+    # Consecutive windows overlap slightly, so nothing at a boundary is missed.
+    assert windows[1].start == windows[0].end - connector.window_overlap
+    assert _ids(db) == ["CVE-2099-2000", "CVE-2099-2001"]
+
+
+def test_repeated_sync_is_idempotent_and_incremental(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    records = _items(3)
+    connector = FakeConnector(records=records)
+    clock = FakeClock()
+    _sync(engine, session_factory, connector, clock)
+
+    clock.advance(timedelta(hours=3))
+    connector.calls.clear()
+    records.append(make_item("CVE-2099-3000", last_modified=clock.now - timedelta(hours=1)))
+    updated = make_item(
+        "CVE-2099-1001", last_modified=clock.now - timedelta(minutes=30), description="Changed"
+    )
+    records[1] = updated
+    result = _sync(engine, session_factory, connector, clock)
+
+    # Incremental window: from the previous cursor (minus the overlap) to now.
+    (window, _), *_ = connector.calls
+    assert window.start == NOW - connector.window_overlap
+    assert window.end == clock.now
+    assert result.counters.created == 1
+    assert result.counters.updated == 1
+    assert db.scalar(select(func.count()).select_from(Vulnerability)) == 4
+    assert db.scalar(select(func.count()).select_from(VulnerabilitySourceRecord)) == 4
+    assert _state(db).synced_through == clock.now
+
+    # A third run with no source changes creates and updates nothing.
+    clock.advance(timedelta(hours=3))
+    result = _sync(engine, session_factory, connector, clock)
+    assert (result.counters.created, result.counters.updated) == (0, 0)
+    assert db.scalar(select(func.count()).select_from(Vulnerability)) == 4
+
+
+def test_interrupted_sync_resumes_from_checkpoint(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(5), page_size=2)
+    connector.before_fetch = fail_on_call(2, TransientError("source unavailable"))
+
+    failed = _sync(engine, session_factory, connector)
+
+    assert failed.status == RunStatus.FAILED
+    assert failed.retryable is True
+    assert len(_ids(db)) == 2
+    state = _state(db)
+    assert state.synced_through is None
+    assert state.checkpoint is not None
+    assert state.checkpoint["start_index"] == 2
+    assert state.consecutive_failures == 1
+    assert state.last_failure_at == NOW
+    (run,) = _runs(db)
+    assert (run.status, run.error_code) == (RunStatus.FAILED, "source_unavailable")
+    assert run.error_message == "source unavailable"
+
+    connector.before_fetch = None
+    connector.calls.clear()
+    recovered = _sync(engine, session_factory, connector)
+
+    assert recovered.status == RunStatus.SUCCEEDED
+    # Resumed at the checkpointed page, in the same window.
+    assert connector.calls[0][1] == 2
+    assert len(_ids(db)) == 5
+    state = _state(db)
+    assert (state.checkpoint, state.synced_through, state.consecutive_failures) == (None, NOW, 0)
+
+
+def test_failure_keeps_previously_collected_data(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(2))
+    clock = FakeClock()
+    _sync(engine, session_factory, connector, clock)
+    clock.advance(timedelta(hours=3))
+    connector.before_fetch = fail_on_call(1, TransientError("down"))
+    connector.calls.clear()
+
+    _sync(engine, session_factory, connector, clock)
+
+    assert len(_ids(db)) == 2
+    state = _state(db)
+    assert state.synced_through == NOW
+    assert state.last_success_at == NOW
+    assert state.last_failure_at == clock.now
+
+
+def test_unexpected_error_is_recorded_without_details(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(1))
+    connector.before_fetch = fail_on_call(1, RuntimeError("password=hunter2"))
+
+    result = _sync(engine, session_factory, connector)
+
+    assert result.status == RunStatus.FAILED
+    assert result.retryable is False
+    (run,) = _runs(db)
+    assert run.error_code == "internal_error"
+    assert run.error_message is not None
+    assert "hunter2" not in run.error_message
+
+
+def test_invalid_records_are_counted_and_do_not_block_progress(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    bad = make_item("CVE-2099-1001")
+    bad["cve"]["descriptions"] = "not a list"
+    connector = FakeConnector(records=[*_items(1), bad], page_size=5)
+
+    result = _sync(engine, session_factory, connector)
+
+    assert result.status == RunStatus.PARTIALLY_SUCCEEDED
+    (run,) = _runs(db)
+    assert (run.records_processed, run.records_created, run.records_failed) == (2, 1, 1)
+    assert run.failure_samples == [
+        {"record_id": "CVE-2099-1001", "reason": "invalid field descriptions: list_type"}
+    ]
+    state = _state(db)
+    assert state.synced_through == NOW
+    assert state.last_success_at == NOW
+
+
+def test_budget_exhaustion_checkpoints_and_reports_more_work(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    monotonic = FakeMonotonic()
+    connector = FakeConnector(records=_items(6), page_size=2)
+
+    def slow_fetch(_number: int, _window: object, _start: int) -> None:
+        monotonic.value += 40
+
+    connector.before_fetch = slow_fetch
+
+    result = _sync(engine, session_factory, connector, monotonic=monotonic, budget_seconds=60)
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert result.more_work_remaining is True
+    assert len(connector.calls) == 2
+    (run,) = _runs(db)
+    assert run.more_work_remaining is True
+    assert _state(db).checkpoint is not None
+
+    connector.calls.clear()
+    continuation = _sync(engine, session_factory, connector, trigger=RunTrigger.CONTINUATION)
+
+    assert continuation.more_work_remaining is False
+    assert len(_ids(db)) == 6
+
+
+def test_concurrent_run_is_skipped_while_lock_is_held(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    connector = FakeConnector(records=_items(1))
+    with source_lock(engine, "nvd") as acquired:
+        assert acquired
+        assert is_source_locked(db, "nvd")
+
+        result = _sync(engine, session_factory, connector)
+
+    assert (result.status, result.skipped_reason) == (SKIPPED, "already_running")
+    assert connector.calls == []
+    assert _runs(db) == []
+    assert not is_source_locked(db, "nvd")
+
+
+def test_parallel_runs_execute_exactly_once(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    connector = FakeConnector(records=_items(1))
+
+    def block(_number: int, _window: object, _start: int) -> None:
+        entered.set()
+        assert release.wait(10)
+
+    connector.before_fetch = block
+    results: dict[str, SyncResult] = {}
+    thread = threading.Thread(
+        target=lambda: results.update(first=_sync(engine, session_factory, connector))
+    )
+    thread.start()
+    assert entered.wait(10)
+
+    second = _sync(engine, session_factory, FakeConnector(records=_items(1)))
+    release.set()
+    thread.join(10)
+
+    assert second.skipped_reason == "already_running"
+    assert results["first"].status == RunStatus.SUCCEEDED
+    assert len(_runs(db)) == 1
+
+
+def test_run_left_running_by_a_dead_worker_is_marked_interrupted(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    db.add(
+        IngestionRun(
+            source="nvd",
+            trigger=RunTrigger.SCHEDULED.value,
+            status=RunStatus.RUNNING.value,
+            started_at=NOW - timedelta(hours=1),
+        )
+    )
+    db.commit()
+
+    _sync(engine, session_factory, FakeConnector(records=_items(1)))
+
+    stale, current = _runs(db)
+    assert (stale.status, stale.error_code) == (RunStatus.INTERRUPTED, "interrupted")
+    assert stale.finished_at == NOW
+    assert current.status == RunStatus.SUCCEEDED
+
+
+def test_time_limit_marks_run_interrupted_and_keeps_checkpoint(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    class TimeLimitError(Exception):
+        pass
+
+    connector = FakeConnector(records=_items(4), page_size=2)
+    connector.before_fetch = fail_on_call(2, TimeLimitError())
+
+    result = _sync(engine, session_factory, connector, interrupt_on=(TimeLimitError,))
+
+    assert result.status == RunStatus.INTERRUPTED
+    (run,) = _runs(db)
+    assert (run.status, run.error_code) == (RunStatus.INTERRUPTED, "time_limit")
+    assert _state(db).checkpoint is not None
+
+
+def test_malformed_checkpoint_is_ignored(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    db.add(IngestionSourceState(source="nvd", consecutive_failures=0, checkpoint={"bad": 1}))
+    db.commit()
+
+    result = _sync(engine, session_factory, FakeConnector(records=_items(1)))
+
+    assert result.status == RunStatus.SUCCEEDED
+    assert _state(db).checkpoint is None
+
+
+@pytest.mark.parametrize(
+    ("age", "expected_skip"),
+    [(timedelta(minutes=30), True), (timedelta(hours=3), False)],
+)
+def test_scheduled_run_is_skipped_while_data_is_recent(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+    age: timedelta,
+    expected_skip: bool,
+) -> None:
+    db.add(IngestionSourceState(source="nvd", consecutive_failures=0, synced_through=NOW - age))
+    db.commit()
+    connector = FakeConnector(records=_items(1))
+
+    result = _sync(
+        engine,
+        session_factory,
+        connector,
+        trigger=RunTrigger.SCHEDULED,
+        not_due_within=timedelta(hours=2),
+    )
+
+    assert (result.skipped_reason == "not_due") is expected_skip
+    assert bool(connector.calls) is not expected_skip
+
+
+def test_full_fixture_records_round_trip_through_the_engine(
+    engine: Engine, session_factory: sessionmaker[Session], db: Session
+) -> None:
+    items = [fixture_item("cve_full"), fixture_item("cve_minimal"), fixture_item("cve_rejected")]
+    for item in items:
+        item["cve"]["lastModified"] = "2099-02-28T00:00:00.000"
+    connector = FakeConnector(records=items, page_size=10)
+
+    result = _sync(engine, session_factory, connector)
+
+    assert result.counters.created == 3
+    assert _ids(db) == ["CVE-2099-0001", "CVE-2099-0002", "CVE-2099-0003"]
+
+
+def test_run_emits_structured_logs_without_record_content(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bad = make_item("CVE-2099-1001", description="SECRET-CONTENT")
+    bad["cve"]["published"] = 12345
+    connector = FakeConnector(records=[*_items(1), bad], page_size=5)
+
+    with caplog.at_level(logging.INFO, logger="threat_intelligence"):
+        _sync(engine, session_factory, connector)
+
+    finished = next(r for r in caplog.records if r.getMessage() == "synchronization finished")
+    assert finished.__dict__["records_created"] == 1
+    assert finished.__dict__["records_failed"] == 1
+    assert finished.__dict__["status"] == RunStatus.PARTIALLY_SUCCEEDED
+    skipped = next(r for r in caplog.records if r.getMessage() == "skipped invalid source record")
+    assert skipped.__dict__["record_id"] == "CVE-2099-1001"
+    assert "SECRET-CONTENT" not in caplog.text

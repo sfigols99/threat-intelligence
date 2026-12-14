@@ -9,7 +9,33 @@ from typing import Any
 from celery import Celery, signals
 
 from threat_intelligence.config import Settings, get_settings
+from threat_intelligence.ingestion.models import RunTrigger
+from threat_intelligence.ingestion.registry import enabled_sources
 from threat_intelligence.logging_config import configure_logging
+
+SYNC_TASK = "ingestion.sync_source"
+
+
+def beat_schedule(settings: Settings) -> dict[str, dict[str, Any]]:
+    """Heartbeat plus one entry per enabled intelligence source."""
+    heartbeat_interval = float(settings.worker_heartbeat_interval_seconds)
+    schedule: dict[str, dict[str, Any]] = {
+        "system-heartbeat": {
+            "task": "system.heartbeat",
+            "schedule": heartbeat_interval,
+            "options": {"expires": heartbeat_interval},
+        }
+    }
+    for source in enabled_sources(settings):
+        interval = source.sync_interval(settings).total_seconds()
+        schedule[f"ingestion-{source.name}"] = {
+            "task": SYNC_TASK,
+            "schedule": interval,
+            "kwargs": {"source": source.name, "trigger": RunTrigger.SCHEDULED.value},
+            # A run that could not start within one interval is superseded by the next.
+            "options": {"expires": interval},
+        }
+    return schedule
 
 
 def create_celery(settings: Settings) -> Celery:
@@ -34,13 +60,7 @@ def create_celery(settings: Settings) -> Celery:
         timezone="UTC",
         enable_utc=True,
         worker_hijack_root_logger=False,
-        beat_schedule={
-            "system-heartbeat": {
-                "task": "system.heartbeat",
-                "schedule": float(settings.worker_heartbeat_interval_seconds),
-                "options": {"expires": float(settings.worker_heartbeat_interval_seconds)},
-            }
-        },
+        beat_schedule=beat_schedule(settings),
     )
     return app
 
@@ -55,6 +75,14 @@ def _configure_worker_logging(**_: Any) -> None:
 
 
 @signals.beat_init.connect
-def _send_initial_heartbeat(**_: Any) -> None:
-    """Exercise scheduler -> broker -> worker at start instead of after the first interval."""
+def _send_initial_tasks(**_: Any) -> None:
+    """Exercise scheduler -> broker -> worker at start instead of after the first interval.
+
+    Also request a scheduled synchronization of each enabled source. The task skips it
+    when the data is recent, so scheduler restarts do not cause extra source requests.
+    """
     celery_app.send_task("system.heartbeat")
+    for source in enabled_sources(get_settings()):
+        celery_app.send_task(
+            SYNC_TASK, kwargs={"source": source.name, "trigger": RunTrigger.SCHEDULED.value}
+        )
