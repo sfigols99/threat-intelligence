@@ -24,6 +24,7 @@ Option 3.
 - Cross-site request forgery: every unsafe method (anything except GET, HEAD and OPTIONS) passes a cross-origin check modelled on Go's `net/http.CrossOriginProtection`. Requests with `Sec-Fetch-Site: same-origin` or `none` are allowed. Other browser requests are allowed only when `Origin` is in `TI_TRUSTED_ORIGINS` (or, without `Sec-Fetch-Site`, matches the `Host`). Requests with neither header come from non-browser clients and are allowed. Together with `SameSite=Lax` and JSON-only request bodies, this blocks cross-site form and fetch submissions, including login CSRF, without per-request tokens.
 - Registration is disabled unless `TI_REGISTRATION_ENABLED=true`. The example configuration enables it for local development.
 - API: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`, `GET /api/v1/auth/sessions` and `DELETE /api/v1/auth/sessions/{id}`. Authentication failures return a generic 401.
+- Validation errors (422) are produced by a central handler that returns only the error location, error type and a fixed message, plus schema limits such as `min_length`. Submitted values, including passwords and whole request bodies, are never echoed. FastAPI's default handler includes them in `detail[].input`.
 
 User isolation convention (applies to every future user-owned resource, such as watchlists, assets and findings):
 
@@ -47,7 +48,7 @@ Session tokens and password hashes are never logged or returned by the API. Expi
 
 ## Validation or follow-up
 
-Tests cover registration rules, login failures, session expiry and revocation, logout, cookie attributes, cross-origin rejection, and cross-user denial for session listing and revocation with guessed identifiers. Follow-ups before hosted beta: login and registration rate limiting, verified-email registration, password reset, optional MFA, session cleanup, and an account deletion flow.
+Tests cover registration rules, validation responses that never echo submitted passwords, login failures, session expiry and revocation, logout, cookie attributes, cross-origin rejection, and cross-user denial for session listing and revocation with guessed identifiers. Follow-ups before hosted beta: login and registration rate limiting, verified-email registration, password reset, optional MFA, session cleanup, and an account deletion flow.
 
 ## Owner approval / reference
 
