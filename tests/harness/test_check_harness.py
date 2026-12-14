@@ -41,6 +41,55 @@ class HarnessValidationTests(unittest.TestCase):
         (self.root / "AGENTS.md").write_text("No links", encoding="utf-8")
         self.assertIn("AGENTS.md must link to docs/MVP.md", validate(self.root))
 
+    def test_every_required_file_is_enforced(self):
+        for name in REQUIRED:
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.read_bytes()
+                path.unlink()
+                try:
+                    self.assertIn(f"Missing or invalid required file: {name}", validate(self.root))
+                finally:
+                    path.write_bytes(original)
+
+    def test_application_checks_and_decisions_are_required(self):
+        for name in (
+            ".github/workflows/ci.yml",
+            "docs/DEVELOPMENT.md",
+            "docs/adr/0001-backend-framework.md",
+            "docs/adr/0002-application-stack-and-layout.md",
+            "docs/adr/0003-authentication-and-user-isolation.md",
+        ):
+            with self.subTest(name=name):
+                self.assertIn(name, REQUIRED)
+                if name.startswith("docs/"):
+                    self.assertIn(name, AGENT_REFERENCES)
+
+    def test_missing_development_guide_link(self):
+        agents = self.root / "AGENTS.md"
+        agents.write_text(
+            agents.read_text(encoding="utf-8").replace("[context](docs/DEVELOPMENT.md)", ""),
+            encoding="utf-8",
+        )
+        self.assertIn("AGENTS.md must link to docs/DEVELOPMENT.md", validate(self.root))
+
+    def test_broken_local_link(self):
+        agents = self.root / "AGENTS.md"
+        with agents.open("a", encoding="utf-8") as handle:
+            handle.write("\n[gone](docs/adr/0099-missing.md)")
+        self.assertIn(
+            "AGENTS.md links to a missing file: docs/adr/0099-missing.md", validate(self.root)
+        )
+
+    def test_external_links_and_anchors_are_not_checked_as_files(self):
+        agents = self.root / "AGENTS.md"
+        with agents.open("a", encoding="utf-8") as handle:
+            handle.write(
+                "\n[site](https://example.com/x.md) [top](#top)"
+                " [mail](mailto:owner@example.com) [section](docs/MVP.md#p0)"
+            )
+        self.assertEqual(validate(self.root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
