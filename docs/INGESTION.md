@@ -20,7 +20,14 @@ This product uses data from the NVD API but is not endorsed or certified by the 
 4. Each page (up to `TI_NVD_RESULTS_PER_PAGE` records) is stored in one transaction together with a checkpoint. Identical records are left unchanged, older versions never overwrite newer ones, and changed records replace only that source's evidence.
 5. After a range is complete, `synced_through` advances. A run that reaches `TI_INGESTION_RUN_BUDGET_SECONDS` stops after the current page and queues a continuation.
 
-Records that fail validation are counted as failed, sampled in the run (identifier and reason only), and skipped. They do not stop the run. The run then ends as `partially_succeeded`.
+Records that fail validation, or that the database rejects for their content (a constraint violation or an invalid value), are counted as failed, sampled in the run (identifier and reason only), and skipped. They would fail again on every attempt, so they do not stop the run. The run then ends as `partially_succeeded`.
+
+Anything else never skips data:
+
+- **Database errors** (lost connection, deadlock, timeout): the whole page is rolled back together with its checkpoint, and the run fails as `storage_unavailable`. The task retries it, and any later run resumes from the last stored page.
+- **An empty page before the end of the results:** NVD reports more results (`totalResults`) than it returns. The connector retries the same position with backoff. If this persists, the run fails as `incomplete_response` and keeps its checkpoint. The window is never closed on such a page.
+
+Run statistics count only committed writes. Each page's counts are stored in the same transaction as its records and checkpoint.
 
 ## Configuration
 
@@ -84,9 +91,11 @@ A failing source never removes collected data: the catalog stays available and f
 | --- | --- |
 | `failed` with `source_unavailable` | Timeouts, connection errors, rate limiting or NVD outages after all retries. The task retries twice, then the next scheduled run continues from the checkpoint. Check outbound HTTPS access from the worker to `services.nvd.nist.gov`. |
 | `failed` with `request_rejected` | NVD refused the request (for example HTTP 404 for an invalid API key or parameter). Check `TI_NVD_API_KEY`. Not retried automatically. |
+| `failed` with `storage_unavailable` | The database failed while storing a page (connection lost, deadlock, timeout). The page was rolled back and nothing was skipped. The task retries twice, then the next scheduled run resumes from the last stored page. Check the database and the worker logs (`error_type` and `sqlstate`). |
+| `failed` with `incomplete_response` | NVD returned an empty page before reaching the `totalResults` it reported, on every attempt. The checkpoint is kept; the task retries and later runs resume at the same position. |
 | `failed` with `malformed_response` or `response_too_large` | The response did not match the documented format or exceeded 64 MiB even at 50 records per page. Report it; the next run retries the same page. |
 | `interrupted` | The worker stopped or hit its time limit. The next run marks the old run interrupted and resumes from the checkpoint. |
-| `partially_succeeded` | Some records failed validation. See `failure_samples` in the run; the other records were stored. |
+| `partially_succeeded` | Some records failed validation or were rejected by the database for their content. See `failure_samples` in the run; the other records were stored. |
 
 To collect a longer history after the first run, there is no backfill command yet: clear the source cursor in the database (`UPDATE ingestion_source_states SET synced_through = NULL, checkpoint = NULL WHERE source = 'nvd'`), raise `TI_NVD_INITIAL_SYNC_DAYS` and run `make ingest`. Existing records are not duplicated.
 
@@ -106,7 +115,7 @@ The full API is documented at http://localhost:8000/api/docs outside production.
 
 ## Testing
 
-`make backend-test` covers ingestion with versioned synthetic fixtures (`backend/tests/fixtures/nvd/`) and mocked HTTP. No test contacts NVD unless explicitly requested:
+`make backend-test` (with `make test-services` running) covers ingestion with versioned synthetic fixtures (`backend/tests/fixtures/nvd/`) and mocked HTTP. No test contacts NVD unless explicitly requested:
 
 ```sh
 cd backend
