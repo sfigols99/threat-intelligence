@@ -1,6 +1,6 @@
 # Local development
 
-How to run, configure and test Threat Intelligence locally. Architecture decisions are in [ADR 0002](adr/0002-application-stack-and-layout.md) (stack and layout) and [ADR 0003](adr/0003-authentication-and-user-isolation.md) (authentication and isolation).
+How to run, configure and test Threat Intelligence locally. Architecture decisions are in [ADR 0002](adr/0002-application-stack-and-layout.md) (stack and layout), [ADR 0003](adr/0003-authentication-and-user-isolation.md) (authentication and isolation) and [ADR 0004](adr/0004-intelligence-ingestion-engine.md) (intelligence ingestion). Operating ingestion is described in [INGESTION.md](INGESTION.md).
 
 ## Prerequisites
 
@@ -46,6 +46,8 @@ Compose reads `.env` (never committed). `.env.example` documents every variable 
 | `TI_REGISTRATION_ENABLED` | `false` | `.env.example` sets `true`. Disable once your account exists. |
 | `TI_TRUSTED_ORIGINS` | empty | Comma-separated `scheme://host[:port]` origins allowed to make cross-origin state-changing requests. Same-origin requests are always allowed. |
 | `TI_WORKER_HEARTBEAT_INTERVAL_SECONDS` | `60` | Scheduler heartbeat interval. The worker is reported stale after three missed intervals. |
+| `TI_NVD_ENABLED` | `false` | `.env.example` sets `true`: the worker synchronizes NVD on a schedule. See [INGESTION.md](INGESTION.md) for this and the other `TI_NVD_*` and `TI_INGESTION_*` variables. |
+| `TI_NVD_API_KEY` | empty | Optional NVD API key for higher rate limits. |
 
 The web image bakes the API address into its rewrites at build time (`API_INTERNAL_URL`, default `http://api:8000`). Rebuild the image after changing it.
 
@@ -64,10 +66,11 @@ The web image bakes the API address into its rewrites at build time (`API_INTERN
 | `make frontend-build` | Production Next.js build |
 | `make smoke` | Smoke test of the running stack |
 | `make e2e` | Playwright (desktop and mobile Chromium) against the running stack |
+| `make ingest` / `make ingest-status` | Queue a manual source synchronization / show source status (running stack) |
 
 Each target also exists per component (for example `make backend-test` or `make frontend-lint`). CI runs the same targets ([.github/workflows/ci.yml](../.github/workflows/ci.yml)): backend and frontend jobs, then a job that starts the Compose stack from `.env.example` and runs the smoke and end-to-end tests.
 
-Backend tests run against real PostgreSQL and Redis. They use the `threat_intelligence_test` database (created automatically and migrated from scratch on each run) and Redis database 15. Override the defaults with `TI_TEST_DATABASE_URL` and `TI_TEST_REDIS_URL`. Tests never contact external services.
+Backend tests run against real PostgreSQL and Redis. They use the `threat_intelligence_test` database (created automatically and migrated from scratch on each run) and Redis database 15. Override the defaults with `TI_TEST_DATABASE_URL` and `TI_TEST_REDIS_URL`. Tests never contact external services: ingestion tests use synthetic NVD fixtures and mocked HTTP. The live NVD test in `tests/live` is opt-in (`TI_LIVE_NVD_TESTS=1`).
 
 For Playwright, install a browser once with `cd frontend && corepack pnpm exec playwright install chromium`, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing Chromium binary. `E2E_BASE_URL` defaults to `http://localhost:3000`. End-to-end tests and the smoke test create throwaway accounts in the running stack. Use them only against local stacks.
 
@@ -84,7 +87,7 @@ uv run uvicorn --factory threat_intelligence.app:create_app --reload
 uv run celery --app=threat_intelligence.worker.app worker --loglevel=INFO
 ```
 
-Layout (`backend/src/threat_intelligence/`): `api/` holds HTTP routes, schemas, dependencies and middleware. `accounts/` holds user and session models and service functions. `system/` holds health checks and the migration helpers. `worker/` holds the Celery app and tasks. `migrations/` holds the Alembic scripts. Add packages only when a feature needs them.
+Layout (`backend/src/threat_intelligence/`): `api/` holds HTTP routes, schemas, dependencies and middleware. `accounts/` holds user and session models and service functions. `vulnerabilities/` holds the source-agnostic catalog: domain types, models, idempotent persistence and read queries. `ingestion/` holds the connector contract, the bounded HTTP client, the synchronization engine, run tracking and source-specific connectors in `ingestion/sources/`. `system/` holds health checks and the migration helpers. `worker/` holds the Celery app and tasks. `cli.py` is the operator command line. `migrations/` holds the Alembic scripts. Add packages only when a feature needs them.
 
 Migrations: change the models, then run `uv run alembic revision --autogenerate -m "describe change"`. Review the generated script, because autogenerate misses some changes. `tests/test_migrations.py` fails if the models and migrations disagree, or if a downgrade does not round-trip.
 
@@ -105,4 +108,5 @@ UI primitives in `src/components/ui` follow shadcn/ui (`components.json`). Serve
 - Local development stack only. No production deployment, TLS termination, backups or monitoring.
 - No login rate limiting, email verification, password reset or MFA (see ADR 0003 follow-ups).
 - The frontend sets basic security headers but no Content Security Policy yet.
-- No intelligence sources, catalog or watchlists yet. Those start in the next phase.
+- One intelligence source (NVD) and an API-only catalog. No catalog UI, KEV/EPSS enrichment, news feeds or watchlists yet.
+- NVD parameters, limits and the attribution notice were implemented from the published CVE API 2.0 contract; re-verify them against https://nvd.nist.gov/developers before relying on them (see ADR 0004).
