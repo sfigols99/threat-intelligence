@@ -23,6 +23,7 @@ last committed checkpoint is kept and the run fails as retryable, so no record c
 lost behind an advanced cursor.
 """
 
+import dataclasses
 import hashlib
 import logging
 import time
@@ -138,6 +139,9 @@ class RunCounters:
     @property
     def processed(self) -> int:
         return self.created + self.updated + self.unchanged + self.failed
+
+    def copy(self) -> "RunCounters":
+        return dataclasses.replace(self, failure_samples=list(self.failure_samples))
 
     def record_failure(self, failure: RecordFailure) -> None:
         self.failed += 1
@@ -399,22 +403,14 @@ class _Run:
                             **_db_error_fields(exc),
                         },
                     )
+            # Stage this page's counts: they become the run's totals only if it commits.
+            staged = self.counters.copy()
             for failure in failures:
-                self.counters.record_failure(failure)
-                logger.warning(
-                    "skipped invalid source record",
-                    extra={
-                        "source": self.source,
-                        "record_id": failure.record_id,
-                        "reason": failure.reason,
-                    },
-                )
-            self.counters.pages += 1
-            self.counters.created += outcomes[UpsertOutcome.CREATED]
-            self.counters.updated += outcomes[UpsertOutcome.UPDATED]
-            self.counters.unchanged += (
-                outcomes[UpsertOutcome.UNCHANGED] + outcomes[UpsertOutcome.STALE]
-            )
+                staged.record_failure(failure)
+            staged.pages += 1
+            staged.created += outcomes[UpsertOutcome.CREATED]
+            staged.updated += outcomes[UpsertOutcome.UPDATED]
+            staged.unchanged += outcomes[UpsertOutcome.UNCHANGED] + outcomes[UpsertOutcome.STALE]
 
             state = db.get_one(IngestionSourceState, self.source, with_for_update=True)
             if page.next_start_index is None:
@@ -433,17 +429,20 @@ class _Run:
                 run.window_start = window.start
             if run.window_end is None or window.end > run.window_end:
                 run.window_end = window.end
-            self._copy_counters(run)
+            # The proposed totals are written in the same transaction as the page and its
+            # checkpoint, so the stored run never counts writes that were rolled back.
+            _copy_counters(run, staged)
             db.commit()
-
-    def _copy_counters(self, run: IngestionRun) -> None:
-        run.pages_fetched = self.counters.pages
-        run.records_processed = self.counters.processed
-        run.records_created = self.counters.created
-        run.records_updated = self.counters.updated
-        run.records_unchanged = self.counters.unchanged
-        run.records_failed = self.counters.failed
-        run.failure_samples = list(self.counters.failure_samples) or None
+        self.counters = staged
+        for failure in failures:
+            logger.warning(
+                "skipped invalid source record",
+                extra={
+                    "source": self.source,
+                    "record_id": failure.record_id,
+                    "reason": failure.reason,
+                },
+            )
 
     def _finish(
         self,
@@ -466,7 +465,7 @@ class _Run:
                 run.error_message = (
                     error_message[:MAX_ERROR_MESSAGE_LENGTH] if error_message else None
                 )
-                self._copy_counters(run)
+                _copy_counters(run, self.counters)
                 if status in {RunStatus.SUCCEEDED, RunStatus.PARTIALLY_SUCCEEDED}:
                     state.last_success_at = now
                     state.consecutive_failures = 0
@@ -478,6 +477,16 @@ class _Run:
         except SQLAlchemyError:
             # The run stays "running" and is marked interrupted by the next run.
             logger.exception("could not record the end of a run", extra={"source": self.source})
+
+
+def _copy_counters(run: IngestionRun, counters: RunCounters) -> None:
+    run.pages_fetched = counters.pages
+    run.records_processed = counters.processed
+    run.records_created = counters.created
+    run.records_updated = counters.updated
+    run.records_unchanged = counters.unchanged
+    run.records_failed = counters.failed
+    run.failure_samples = list(counters.failure_samples) or None
 
 
 def _db_error_fields(exc: Exception) -> dict[str, str | None]:

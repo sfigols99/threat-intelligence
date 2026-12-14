@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, event, func, select
 from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -587,3 +587,72 @@ def test_storage_failure_logs_no_statement_details(
     assert failure.__dict__["error_type"] == "OperationalError"
     assert "SECRET-PARAM" not in caplog.text
     assert "secret-statement" not in caplog.text
+
+
+def _fail_page_commit(session_factory: sessionmaker[Session], page_number: int) -> None:
+    """Make the commit of the given page (1-based) fail, after its writes were flushed.
+
+    Page commits are the only ones that change a running run's counters; the run's own
+    start and finish commits are not counted.
+    """
+    page_commits = [0]
+
+    @event.listens_for(session_factory, "before_commit")
+    def fail(session: Session) -> None:
+        if any(
+            isinstance(obj, IngestionRun) and obj.status == RunStatus.RUNNING
+            for obj in session.dirty
+        ):
+            page_commits[0] += 1
+            if page_commits[0] == page_number:
+                raise OperationalError("COMMIT", {}, Exception("connection lost during commit"))
+
+
+def test_run_counts_only_committed_writes(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+) -> None:
+    """Regression: a failed page commit must not be counted in the run's totals."""
+    connector = FakeConnector(records=_items(4), page_size=2)
+    _fail_page_commit(session_factory, page_number=2)
+
+    result = _sync(engine, session_factory, connector)
+
+    assert (result.status, result.error_code) == (RunStatus.FAILED, "storage_unavailable")
+    durable = db.scalar(select(func.count()).select_from(VulnerabilitySourceRecord))
+    assert durable == 2
+    (run,) = _runs(db)
+    assert (run.pages_fetched, run.records_processed) == (1, 2)
+    assert (run.records_created, run.records_updated) == (durable, 0)
+    assert (result.counters.pages, result.counters.created) == (1, 2)
+    checkpoint = _state(db).checkpoint
+    assert checkpoint is not None
+    assert checkpoint["start_index"] == 2
+
+
+def test_updates_are_counted_only_when_committed(
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+    db: Session,
+) -> None:
+    records = _items(2)
+    clock = FakeClock()
+    connector = FakeConnector(records=records, page_size=1)
+    _sync(engine, session_factory, connector, clock)
+    clock.advance(timedelta(hours=3))
+    for index in range(2):
+        records[index] = make_item(
+            f"CVE-2099-{1000 + index}",
+            last_modified=clock.now - timedelta(minutes=30),
+            description="Changed",
+        )
+    _fail_page_commit(session_factory, page_number=2)
+
+    result = _sync(engine, session_factory, connector, clock)
+
+    assert result.error_code == "storage_unavailable"
+    _, second = _runs(db)
+    descriptions = list(db.scalars(select(Vulnerability.description).order_by(Vulnerability.id)))
+    assert sorted(descriptions) == ["Changed", "Synthetic test vulnerability."]
+    assert (second.records_created, second.records_updated) == (0, 1)
