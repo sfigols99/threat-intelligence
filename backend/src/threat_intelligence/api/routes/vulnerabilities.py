@@ -1,0 +1,111 @@
+"""Vulnerability catalog: listing, search, filtering and detail. Requires a signed-in user.
+
+Public intelligence is shared by all users; nothing here is user-owned.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Path, Query, status
+
+from threat_intelligence.api.deps import CurrentUser, DbSession
+from threat_intelligence.api.intelligence_schemas import (
+    AffectedProductRead,
+    CvssMetricRead,
+    ReferenceRead,
+    SourceRecordRead,
+    VulnerabilityDetailRead,
+    VulnerabilityListQuery,
+    VulnerabilityPage,
+    VulnerabilitySummary,
+    WeaknessRead,
+)
+from threat_intelligence.ingestion.registry import SOURCES
+from threat_intelligence.vulnerabilities.queries import (
+    VulnerabilityFilters,
+    get_vulnerability_detail,
+    list_vulnerabilities,
+)
+
+router = APIRouter(prefix="/vulnerabilities", tags=["vulnerabilities"])
+
+IDENTIFIER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+
+
+@router.get("")
+def list_catalog(
+    query: Annotated[VulnerabilityListQuery, Query()], db: DbSession, _user: CurrentUser
+) -> VulnerabilityPage:
+    """List vulnerabilities with filters, search, deterministic sorting and bounded pages."""
+    listing = list_vulnerabilities(
+        db,
+        VulnerabilityFilters(
+            text=query.q,
+            severities=frozenset(item.value for item in query.severity),
+            source=query.source,
+            published_from=query.published_from,
+            published_to=query.published_to,
+            modified_from=query.modified_from,
+            modified_to=query.modified_to,
+            include_rejected=query.include_rejected,
+        ),
+        query.sort,
+        offset=(query.page - 1) * query.page_size,
+        limit=query.page_size,
+    )
+    return VulnerabilityPage(
+        items=[
+            VulnerabilitySummary.build(item, listing.sources.get(item.id, []))
+            for item in listing.items
+        ],
+        page=query.page,
+        page_size=query.page_size,
+        total=listing.total,
+    )
+
+
+@router.get(
+    "/{identifier}",
+    responses={status.HTTP_404_NOT_FOUND: {"description": "Vulnerability not found"}},
+)
+def get_vulnerability(
+    identifier: Annotated[
+        str,
+        Path(
+            pattern=IDENTIFIER_PATTERN,
+            description="Canonical identifier or CVE identifier, case-insensitive.",
+        ),
+    ],
+    db: DbSession,
+    _user: CurrentUser,
+) -> VulnerabilityDetailRead:
+    detail = get_vulnerability_detail(db, identifier)
+    if detail is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Vulnerability not found")
+    sources = detail.record_sources
+    summary = VulnerabilitySummary.build(
+        detail.vulnerability, list(dict.fromkeys(record.source for record in detail.source_records))
+    )
+    return VulnerabilityDetailRead(
+        **summary.model_dump(),
+        cvss_metrics=[
+            CvssMetricRead.build(row, sources[row.source_record_id]) for row in detail.cvss_metrics
+        ],
+        weaknesses=[
+            WeaknessRead.build(row, sources[row.source_record_id]) for row in detail.weaknesses
+        ],
+        references=[
+            ReferenceRead.build(row, sources[row.source_record_id]) for row in detail.references
+        ],
+        affected_products=[
+            AffectedProductRead.build(row, sources[row.source_record_id])
+            for row in detail.affected_products
+        ],
+        affected_products_total=detail.affected_products_total,
+        affected_products_truncated=detail.affected_products_total > len(detail.affected_products),
+        source_records=[
+            SourceRecordRead.build(
+                record, SOURCES[record.source].attribution if record.source in SOURCES else None
+            )
+            for record in detail.source_records
+        ],
+    )

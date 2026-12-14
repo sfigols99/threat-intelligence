@@ -18,10 +18,12 @@ REQUIRED = (
     "docs/ROADMAP.md",
     "docs/SECURITY-BOUNDARIES.md",
     "docs/DEVELOPMENT.md",
+    "docs/INGESTION.md",
     "docs/adr/README.md",
     "docs/adr/0001-backend-framework.md",
     "docs/adr/0002-application-stack-and-layout.md",
     "docs/adr/0003-authentication-and-user-isolation.md",
+    "docs/adr/0004-intelligence-ingestion-engine.md",
     ".harness/policies/development.md",
     ".harness/policies/security.md",
     ".harness/policies/testing.md",
@@ -39,7 +41,7 @@ AGENT_REFERENCES = tuple(
     name for name in REQUIRED
     if name.startswith(".harness/") or name.startswith("docs/adr/0") or name in (
         "docs/PRODUCT.md", "docs/MVP.md", "docs/ROADMAP.md",
-        "docs/SECURITY-BOUNDARIES.md", "docs/DEVELOPMENT.md",
+        "docs/SECURITY-BOUNDARIES.md", "docs/DEVELOPMENT.md", "docs/INGESTION.md",
     )
 )
 

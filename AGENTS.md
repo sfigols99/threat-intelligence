@@ -28,12 +28,13 @@ Apply [development policy](.harness/policies/development.md), [security policy](
 
 ## Current development state
 
-Phase 1 bootstrap: FastAPI backend (`backend/`, uv), Next.js frontend (`frontend/`, pnpm), PostgreSQL, Celery/Redis and Docker Compose. FastAPI is the confirmed backend framework ([ADR 0001](docs/adr/0001-backend-framework.md)); do not introduce Django or DRF. The stack, layout and authentication design are in [ADR 0002](docs/adr/0002-application-stack-and-layout.md) and [ADR 0003](docs/adr/0003-authentication-and-user-isolation.md). Use typed request/response schemas, explicit dependency-based authorization (`CurrentUser`) and owner-scoped queries with negative cross-user tests. Setup and commands are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Phase 1 bootstrap plus the intelligence engine: FastAPI backend (`backend/`, uv), Next.js frontend (`frontend/`, pnpm), PostgreSQL, Celery/Redis and Docker Compose. FastAPI is the confirmed backend framework ([ADR 0001](docs/adr/0001-backend-framework.md)); do not introduce Django or DRF. The stack, layout and authentication design are in [ADR 0002](docs/adr/0002-application-stack-and-layout.md) and [ADR 0003](docs/adr/0003-authentication-and-user-isolation.md). Ingestion (NVD connector, synchronization engine, vulnerability catalog API) is in [ADR 0004](docs/adr/0004-intelligence-ingestion-engine.md) and [docs/INGESTION.md](docs/INGESTION.md): keep source-specific code in `ingestion/sources/`, keep outbound requests behind the bounded HTTP client and host allowlist, and never trigger ingestion from the HTTP API. Use typed request/response schemas, explicit dependency-based authorization (`CurrentUser`) and owner-scoped queries with negative cross-user tests. Setup and commands are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 Main commands (`make help` lists all):
 - `make harness`: validate harness files and run harness unit tests (standard library only).
 - `make check`: harness check, lint, type checks and tests. Backend tests need `make test-services` (disposable, test-only PostgreSQL and Redis).
 - `make up`, `make smoke`, `make e2e`: run the Compose stack, smoke-test it and run Playwright against it.
+- `make ingest`, `make ingest-status`: queue a manual source synchronization and show source status on the running stack.
 - `make audit`: dependency vulnerability audit.
 
 CI runs the same targets in `.github/workflows/ci.yml` and `.github/workflows/harness.yml`.

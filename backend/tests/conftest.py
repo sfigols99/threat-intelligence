@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from redis import Redis
 from sqlalchemy import Engine, make_url, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from tests.helpers import (
     TEST_DATABASE_URL,
@@ -39,7 +39,19 @@ from threat_intelligence.db import create_db_engine, create_session_factory
 # Captured before the override so a test target equal to the application's is refused.
 APPLICATION_TARGETS = capture_and_override_application_targets(TEST_DATABASE_URL, TEST_REDIS_URL)
 
-USER_TABLES = ("users", "user_sessions")
+# Every application table: emptied after each test that used the database.
+APPLICATION_TABLES = (
+    "users",
+    "user_sessions",
+    "vulnerabilities",
+    "vulnerability_source_records",
+    "vulnerability_cvss_metrics",
+    "vulnerability_weaknesses",
+    "vulnerability_references",
+    "vulnerability_affected_products",
+    "ingestion_runs",
+    "ingestion_source_states",
+)
 
 
 def _create_database_if_missing(url: str) -> None:
@@ -77,13 +89,18 @@ def _clean_database(request: pytest.FixtureRequest) -> Iterator[None]:
     if "engine" in request.fixturenames:
         engine: Engine = request.getfixturevalue("engine")
         target = validate_database_url(TEST_DATABASE_URL, APPLICATION_TARGETS.database_url)
-        truncate_tables(engine, target.database, USER_TABLES)
+        truncate_tables(engine, target.database, APPLICATION_TABLES)
 
 
 @pytest.fixture
 def db(engine: Engine) -> Iterator[Session]:
     with create_session_factory(engine)() as session:
         yield session
+
+
+@pytest.fixture
+def session_factory(engine: Engine) -> sessionmaker[Session]:
+    return create_session_factory(engine)
 
 
 @pytest.fixture

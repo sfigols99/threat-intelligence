@@ -1,0 +1,14 @@
+{
+  "cve": {
+    "id": "CVE-2099-0002",
+    "sourceIdentifier": "cve@example.org",
+    "published": "2099-01-20T08:00:00.000",
+    "lastModified": "2099-01-20T08:00:00.000",
+    "vulnStatus": "Awaiting Analysis",
+    "descriptions": [
+      {"lang": "en", "value": "Cross-site scripting in the Example Forum Plugin search page."}
+    ],
+    "metrics": {},
+    "references": []
+  }
+}

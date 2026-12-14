@@ -6,7 +6,9 @@ The project targets a commercial hosted SaaS, starts with local Docker-based dev
 
 ## Status
 
-Phase 1 bootstrap: a local Docker Compose stack with a FastAPI API, Next.js web app, PostgreSQL, Celery worker and scheduler on Redis, email/password sign-in with server-side sessions, health checks and CI. No intelligence sources, external scanning or production deployment exist yet.
+Local Docker Compose stack with a FastAPI API, Next.js web app, PostgreSQL, Celery worker and scheduler on Redis, email/password sign-in with server-side sessions, health checks and CI. The intelligence engine collects CVE records from the NVD CVE API 2.0 on a schedule and exposes them through the API, with source provenance and freshness ([docs/INGESTION.md](docs/INGESTION.md)). There is no catalog UI, external scanning or production deployment yet.
+
+This product uses data from the NVD API but is not endorsed or certified by the NVD.
 
 ## Product documentation
 
@@ -24,7 +26,7 @@ make up      # copy .env.example to .env if missing, build, start and wait until
 make smoke   # verify the running stack end to end
 ```
 
-Then open http://localhost:3000 and create an account. Stop with `make down`.
+Then open http://localhost:3000 and create an account. With the example configuration, the worker starts collecting NVD data right away (no API key needed); check progress with `make ingest-status`. Stop with `make down`.
 
 ## Development
 

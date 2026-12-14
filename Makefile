@@ -2,6 +2,7 @@ PYTHON ?= python3
 UV ?= uv
 PNPM ?= corepack pnpm
 COMPOSE ?= docker compose
+SOURCE ?= nvd
 
 export COREPACK_ENABLE_DOWNLOAD_PROMPT := 0
 export NEXT_TELEMETRY_DISABLED := 1
@@ -12,7 +13,7 @@ export NEXT_TELEMETRY_DISABLED := 1
 	backend-install backend-lint backend-format backend-typecheck backend-test backend-audit \
 	frontend-install frontend-lint frontend-typecheck frontend-test frontend-build frontend-audit \
 	install lint typecheck test audit check \
-	env services test-services up down clean logs ps smoke e2e
+	env services test-services up down clean logs ps smoke e2e ingest ingest-status
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -115,3 +116,9 @@ smoke: ## End-to-end smoke test against the running stack
 
 e2e: ## Playwright tests against the running stack
 	cd frontend && $(PNPM) e2e
+
+ingest: ## Queue a manual synchronization of SOURCE (default nvd) on the running stack
+	$(COMPOSE) exec worker python -m threat_intelligence.cli sync $(SOURCE)
+
+ingest-status: ## Show intelligence source status and freshness
+	$(COMPOSE) exec worker python -m threat_intelligence.cli sources
