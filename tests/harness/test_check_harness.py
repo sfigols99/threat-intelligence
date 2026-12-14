@@ -59,6 +59,8 @@ class HarnessValidationTests(unittest.TestCase):
             "docs/adr/0001-backend-framework.md",
             "docs/adr/0002-application-stack-and-layout.md",
             "docs/adr/0003-authentication-and-user-isolation.md",
+            "docs/adr/0004-intelligence-ingestion-engine.md",
+            "docs/INGESTION.md",
         ):
             with self.subTest(name=name):
                 self.assertIn(name, REQUIRED)
