@@ -12,11 +12,17 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 
 # JavaScript
 node_modules/
 .next/
 coverage/
+next-env.d.ts
+*.tsbuildinfo
+playwright-report/
+test-results/
 
 # Local artifacts
 .DS_Store
