@@ -13,7 +13,7 @@ export NEXT_TELEMETRY_DISABLED := 1
 	backend-install backend-lint backend-format backend-typecheck backend-test backend-audit \
 	frontend-install frontend-lint frontend-typecheck frontend-test frontend-build frontend-audit \
 	install lint typecheck test audit check \
-	env services up down clean logs ps smoke e2e ingest ingest-status
+	env services test-services up down clean logs ps smoke e2e ingest ingest-status
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -42,7 +42,7 @@ backend-format: ## Apply Ruff fixes and formatting
 backend-typecheck: ## mypy (strict)
 	cd backend && $(UV) run mypy
 
-backend-test: ## pytest against PostgreSQL and Redis (start them with `make services`)
+backend-test: ## pytest against disposable PostgreSQL and Redis (start them with `make test-services`)
 	cd backend && $(UV) run pytest
 
 backend-audit: ## Check locked runtime dependencies for known vulnerabilities
@@ -79,7 +79,7 @@ lint: backend-lint frontend-lint ## Lint everything
 
 typecheck: backend-typecheck frontend-typecheck ## Type-check everything
 
-test: harness-test backend-test frontend-test ## Run all unit and integration tests
+test: harness-test backend-test frontend-test ## Run all unit and integration tests (needs `make test-services`)
 
 audit: backend-audit frontend-audit ## Dependency vulnerability audit
 
@@ -90,17 +90,20 @@ check: harness-check lint typecheck test ## Everything CI runs before end-to-end
 env: ## Create .env from .env.example if missing
 	@test -f .env || (cp .env.example .env && echo "Created .env from .env.example")
 
-services: env ## Start only PostgreSQL and Redis (for backend tests)
+services: env ## Start only the development PostgreSQL and Redis
 	$(COMPOSE) up --detach --wait db redis
+
+test-services: env ## Start disposable PostgreSQL and Redis for backend tests (tmpfs, test-only credentials)
+	$(COMPOSE) --profile test up --detach --wait test-db test-redis
 
 up: env ## Build and start the full stack, waiting until healthy
 	$(COMPOSE) up --build --detach --wait
 
-down: ## Stop the stack (keeps data volumes)
-	$(COMPOSE) down
+down: ## Stop the stack and test services (keeps data volumes)
+	$(COMPOSE) --profile test down
 
-clean: ## Stop the stack and delete its data volumes
-	$(COMPOSE) down --volumes
+clean: ## Stop everything and delete the data volumes
+	$(COMPOSE) --profile test down --volumes
 
 logs: ## Follow logs from all services
 	$(COMPOSE) logs --follow

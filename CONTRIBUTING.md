@@ -7,7 +7,7 @@ Read [AGENTS.md](AGENTS.md) for the canonical development workflow, scope, testi
 Follow [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Before opening a PR, run:
 
 ```sh
-make services   # PostgreSQL and Redis for backend tests
+make test-services   # disposable PostgreSQL and Redis for backend tests
 make check      # harness, lint, type checks and tests
 make up && make smoke && make e2e   # full stack, when the change affects runtime behavior
 ```

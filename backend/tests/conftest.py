@@ -1,11 +1,11 @@
 """Shared fixtures. Tests run against real PostgreSQL and Redis instances.
 
-Defaults match the local Compose stack (`make services`); override with
-TI_TEST_DATABASE_URL and TI_TEST_REDIS_URL. The test database is created if missing
-and migrated from scratch once per session.
+Defaults target the disposable test services (`make test-services`); override with
+TI_TEST_DATABASE_URL and TI_TEST_REDIS_URL. Destructive operations (schema reset,
+truncation, flushing) go through tests/targets.py, which refuses any target that is
+not demonstrably dedicated to tests.
 """
 
-import os
 from collections.abc import Iterator
 
 import pytest
@@ -24,18 +24,38 @@ from tests.helpers import (
     make_settings,
     migrate,
 )
+from tests.targets import (
+    capture_and_override_application_targets,
+    reset_database,
+    reset_redis,
+    truncate_tables,
+    validate_database_url,
+)
 from threat_intelligence.accounts.passwords import PasswordService
 from threat_intelligence.api.deps import AppResources
 from threat_intelligence.app import create_app
 from threat_intelligence.db import create_db_engine, create_session_factory
 
-# Modules that read settings at import time (the Celery app) must see test values.
-os.environ["TI_DATABASE_URL"] = TEST_DATABASE_URL
-os.environ["TI_REDIS_URL"] = TEST_REDIS_URL
-os.environ["TI_ENVIRONMENT"] = "test"
+# Captured before the override so a test target equal to the application's is refused.
+APPLICATION_TARGETS = capture_and_override_application_targets(TEST_DATABASE_URL, TEST_REDIS_URL)
+
+# Every application table: emptied after each test that used the database.
+APPLICATION_TABLES = (
+    "users",
+    "user_sessions",
+    "vulnerabilities",
+    "vulnerability_source_records",
+    "vulnerability_cvss_metrics",
+    "vulnerability_weaknesses",
+    "vulnerability_references",
+    "vulnerability_affected_products",
+    "ingestion_runs",
+    "ingestion_source_states",
+)
 
 
-def _ensure_database(url: str) -> None:
+def _create_database_if_missing(url: str) -> None:
+    validate_database_url(url, APPLICATION_TARGETS.database_url)
     target = make_url(url)
     admin_engine = create_db_engine(target.set(database="postgres").render_as_string(False))
     try:
@@ -52,10 +72,13 @@ def _ensure_database(url: str) -> None:
 
 @pytest.fixture(scope="session")
 def engine() -> Iterator[Engine]:
-    _ensure_database(TEST_DATABASE_URL)
-    migrate("base", downgrade=True)
-    migrate("head")
-    engine = create_db_engine(TEST_DATABASE_URL)
+    engine = reset_database(
+        TEST_DATABASE_URL,
+        APPLICATION_TARGETS.database_url,
+        create_database=_create_database_if_missing,
+        engine_factory=create_db_engine,
+        migrate=migrate,
+    )
     yield engine
     engine.dispose()
 
@@ -65,16 +88,8 @@ def _clean_database(request: pytest.FixtureRequest) -> Iterator[None]:
     yield
     if "engine" in request.fixturenames:
         engine: Engine = request.getfixturevalue("engine")
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "TRUNCATE users, user_sessions, vulnerabilities,"
-                    " vulnerability_source_records, vulnerability_cvss_metrics,"
-                    " vulnerability_weaknesses, vulnerability_references,"
-                    " vulnerability_affected_products, ingestion_runs,"
-                    " ingestion_source_states RESTART IDENTITY CASCADE"
-                )
-            )
+        target = validate_database_url(TEST_DATABASE_URL, APPLICATION_TARGETS.database_url)
+        truncate_tables(engine, target.database, APPLICATION_TABLES)
 
 
 @pytest.fixture
@@ -91,9 +106,9 @@ def session_factory(engine: Engine) -> sessionmaker[Session]:
 @pytest.fixture
 def redis_client() -> Iterator[Redis]:
     client = Redis.from_url(TEST_REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
-    client.flushdb()
+    reset_redis(client, TEST_REDIS_URL, APPLICATION_TARGETS.redis_url)
     yield client
-    client.flushdb()
+    reset_redis(client, TEST_REDIS_URL, APPLICATION_TARGETS.redis_url)
     client.close()
 
 

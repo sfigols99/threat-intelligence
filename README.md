@@ -34,7 +34,7 @@ Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DEVELO
 
 ```sh
 make help    # list targets
-make check   # harness, lint, type checks and tests (backend tests need `make services`)
+make check   # harness, lint, type checks and tests (backend tests need `make test-services`)
 ```
 
 Architecture decisions are recorded in [docs/adr](docs/adr/README.md).

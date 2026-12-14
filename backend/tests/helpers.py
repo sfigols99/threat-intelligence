@@ -6,13 +6,19 @@ from collections.abc import Callable
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.targets import database_target, require_claimed_database
 from threat_intelligence.config import Settings
+from threat_intelligence.db import create_db_engine
 
+# Defaults point at the disposable test services (`make test-services`), whose test-only
+# credentials cannot authenticate against the development stack.
 TEST_DATABASE_URL = os.environ.get(
     "TI_TEST_DATABASE_URL",
-    "postgresql+psycopg://ti:ti-dev-password@127.0.0.1:5432/threat_intelligence_test",
+    "postgresql+psycopg://ti_test:ti-test-password@127.0.0.1:55432/threat_intelligence_test",
 )
-TEST_REDIS_URL = os.environ.get("TI_TEST_REDIS_URL", "redis://127.0.0.1:6379/15")
+TEST_REDIS_URL = os.environ.get(
+    "TI_TEST_REDIS_URL", "redis://:ti-test-redis-password@127.0.0.1:56379/0"
+)
 
 TRUSTED_ORIGIN = "https://app.example.test"
 PASSWORD = "correct horse battery staple"
@@ -61,6 +67,14 @@ def migrate(revision: str = "head", *, downgrade: bool = False) -> None:
 
     config = alembic_config(TEST_DATABASE_URL)
     if downgrade:
+        engine = create_db_engine(TEST_DATABASE_URL)
+        try:
+            with engine.connect() as connection:
+                require_claimed_database(
+                    connection, database_target(TEST_DATABASE_URL).database, "downgrade the schema"
+                )
+        finally:
+            engine.dispose()
         command.downgrade(config, revision)
     else:
         command.upgrade(config, revision)

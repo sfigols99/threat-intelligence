@@ -8,11 +8,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
+from fastapi.exceptions import RequestValidationError
 from redis import Redis
 
 from threat_intelligence import __version__
 from threat_intelligence.accounts.passwords import PasswordService
 from threat_intelligence.api.deps import AppResources
+from threat_intelligence.api.errors import validation_exception_handler
 from threat_intelligence.api.middleware import (
     CrossOriginProtectionMiddleware,
     RequestContextMiddleware,
@@ -63,6 +65,8 @@ def create_app(settings: Settings | None = None, resources: AppResources | None 
         openapi_url="/api/openapi.json" if docs_enabled else None,
     )
     app.state.resources = app_resources
+    # Validation errors never echo submitted values (passwords, tokens) back to clients.
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
     app.include_router(health.health_router)
     api_v1 = APIRouter(prefix="/api/v1")
