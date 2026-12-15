@@ -4,6 +4,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import type {
+  Dashboard,
+  DashboardRange,
   FeedPage,
   SessionInfo,
   SourceDetail,
@@ -109,4 +111,8 @@ export function getWatchlist(): Promise<ApiResult<Watchlist>> {
 
 export function getFeed(query: Query): Promise<ApiResult<FeedPage>> {
   return serverGet<FeedPage>("/api/v1/feed", query);
+}
+
+export function getDashboard(range: DashboardRange): Promise<ApiResult<Dashboard>> {
+  return serverGet<Dashboard>("/api/v1/dashboard", { range });
 }

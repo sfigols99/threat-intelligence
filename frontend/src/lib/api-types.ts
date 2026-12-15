@@ -286,3 +286,46 @@ export type FeedItem = {
 };
 
 export type FeedPage = { items: FeedItem[]; page: number; page_size: number; total: number };
+
+// --- Overview dashboard (backend: api/dashboard_schemas.py) ------------------------------
+
+export type DashboardRange = "24h" | "7d" | "30d" | "90d";
+export type MetricStatus = "ok" | "partial" | "unavailable";
+
+export type DashboardMetric = {
+  key: string;
+  label: string;
+  definition: string;
+  /** null when the metric cannot be computed; never 0 in that case. */
+  value: number | null;
+  status: MetricStatus;
+  reason: string | null;
+};
+
+export type TrendBucket = {
+  start: string;
+  /** null for buckets before the collected NVD history (unknown, not zero). */
+  total: number | null;
+  by_severity: Record<string, number>;
+};
+
+export type Dashboard = {
+  generated_at: string;
+  range: DashboardRange;
+  start: string;
+  coverage: {
+    catalog_since: string | null;
+    nvd_synced_through: string | null;
+    kev_synced_through: string | null;
+    epss_synced_through: string | null;
+  };
+  metrics: DashboardMetric[];
+  trend: { bucket: "hour" | "day"; buckets: TrendBucket[] };
+  severity_distribution: Record<string, number> | null;
+  recent_published: VulnerabilitySummary[];
+  recent_updated: VulnerabilitySummary[];
+  recently_exploited: VulnerabilitySummary[];
+  watchlist_matches: VulnerabilitySummary[] | null;
+  intelligence: FeedItem[];
+  sources: SourceStatus[];
+};
