@@ -41,6 +41,35 @@ export type SeveritySummary = {
 
 export type ProductRef = { vendor: string; product: string };
 
+/** CISA KEV listing: confirmed exploitation in the wild. */
+export type KevSummary = {
+  vulnerability_name: string;
+  date_added: string;
+  due_date: string | null;
+  /** true: CISA lists known ransomware campaign use; null: unknown (never "no"). */
+  known_ransomware_use: boolean | null;
+};
+
+/** FIRST EPSS: probability of exploitation in the next 30 days. A prediction, not a severity. */
+export type EpssSummary = { probability: number; percentile: number; score_date: string };
+
+export type KevDetail = KevSummary & {
+  vendor_project: string;
+  product: string;
+  short_description: string;
+  required_action: string;
+  notes: string | null;
+  reference_urls: string[];
+  cwes: string[];
+  catalog_version: string | null;
+  first_seen_at: string;
+  last_changed_at: string;
+  removed_at: string | null;
+  attribution: string;
+};
+
+export type EpssDetail = EpssSummary & { last_changed_at: string; attribution: string };
+
 export type VulnerabilitySummary = {
   canonical_id: string;
   cve_id: string | null;
@@ -53,6 +82,8 @@ export type VulnerabilitySummary = {
   sources: string[];
   products: ProductRef[];
   products_total: number;
+  kev: KevSummary | null;
+  epss: EpssSummary | null;
   first_seen_at: string;
   updated_at: string;
 };
@@ -127,6 +158,8 @@ export type VulnerabilityDetail = VulnerabilitySummary & {
   affected_products_total: number;
   affected_products_truncated: boolean;
   source_records: SourceRecord[];
+  kev_entry: KevDetail | null;
+  epss_score: EpssDetail | null;
 };
 
 // --- Intelligence sources (backend: ingestion/status.py) --------------------------------
@@ -161,9 +194,14 @@ export type IngestionRun = {
   failure_samples: { record_id: string; reason: string }[];
 };
 
+export type SourceKind = "vulnerabilities" | "enrichment" | "feed";
+
 export type SourceStatus = {
   source: string;
   display_name: string;
+  kind: SourceKind;
+  description: string;
+  enable_variable: string;
   enabled: boolean;
   status: SyncStatus;
   freshness: Freshness;

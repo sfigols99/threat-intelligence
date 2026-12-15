@@ -4,17 +4,23 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { Section } from "@/components/layout/page-header";
+import { KevBadge } from "@/components/intel/exploitation";
 import { ExternalLink } from "@/components/intel/external-link";
 import { SeverityBadge } from "@/components/intel/severity-badge";
 import { sourceLabel } from "@/components/intel/sources";
 import { TimeValue } from "@/components/intel/time-value";
 import { ErrorState } from "@/components/states/error-state";
+import { Notice } from "@/components/states/notice";
 import { UnknownValue } from "@/components/states/unknown-value";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AffectedProducts } from "@/components/vulnerability/affected-products";
 import { CvssAssessments } from "@/components/vulnerability/cvss-assessments";
 import { exploitReferences, remediationReferences } from "@/components/vulnerability/cvss";
+import {
+  ExploitationEvidence,
+  RemediationInformation,
+} from "@/components/vulnerability/exploitation-evidence";
 import { ReferenceList } from "@/components/vulnerability/reference-list";
 import type { VulnerabilityDetail, Weakness } from "@/lib/api-types";
 import { getVulnerability, requireSession } from "@/lib/server-api";
@@ -132,6 +138,7 @@ function Detail({ item, now }: { item: VulnerabilityDetail; now: Date }) {
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="font-mono text-xl font-semibold tracking-tight">{item.canonical_id}</h1>
           <SeverityBadge severity={item.severity} showVersion />
+          {item.kev ? <KevBadge kev={item.kev} /> : null}
           {item.rejected ? <Badge variant="destructive">Rejected</Badge> : null}
         </div>
         {item.title ? <p className="text-base font-medium">{item.title}</p> : null}
@@ -151,6 +158,14 @@ function Detail({ item, now }: { item: VulnerabilityDetail; now: Date }) {
           ) : null}
         </p>
       </header>
+
+      {!item.sources.includes("nvd") ? (
+        <Notice title="No NVD record collected for this CVE">
+          It is known here from {item.sources.map(sourceLabel).join(", ")} only. CVSS assessments
+          and affected products come from NVD and stay unknown until its record is collected
+          (for example, when NVD next modifies it, or after a longer NVD history is synchronized).
+        </Notice>
+      ) : null}
 
       {item.rejected ? (
         <ErrorState
@@ -182,23 +197,21 @@ function Detail({ item, now }: { item: VulnerabilityDetail; now: Date }) {
           <Section
             title="Exploitation evidence"
             id="exploitation"
-            description="References that a source tagged as exploits. They are listed as published, not verified by this application."
+            description="Confirmed exploitation (CISA KEV), predicted likelihood (EPSS) and references a source tagged as exploits, each labelled with what it is."
           >
-            <ReferenceList
-              references={exploits}
-              empty="No source has tagged a reference as an exploit. This does not mean no exploit exists."
+            <ExploitationEvidence
+              kev={item.kev_entry}
+              epss={item.epss_score}
+              exploitReferences={exploits}
             />
           </Section>
 
           <Section
             title="Remediation"
             id="remediation"
-            description="Patches, mitigations and vendor advisories as tagged by the source. Always follow the vendor's instructions."
+            description="As stated by the sources. Always follow the vendor's own instructions."
           >
-            <ReferenceList
-              references={remediation}
-              empty="No remediation reference has been tagged by a source. Check the vendor advisories in the references below."
-            />
+            <RemediationInformation kev={item.kev_entry} references={remediation} />
           </Section>
 
           <Section title="Weaknesses (CWE)" id="weaknesses">

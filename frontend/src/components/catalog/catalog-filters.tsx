@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import {
+  EPSS_THRESHOLDS,
+  KEV_FILTERS,
   PAGE_SIZES,
   PUBLISHED_PRESETS,
   SEVERITY_FILTERS,
@@ -35,6 +37,7 @@ const ADVANCED_KEYS = [
   "source",
   "vendor",
   "product",
+  "epss_min",
 ] as const;
 
 /** Serialize the form into a clean URL: no empty values, and a new search starts at page 1. */
@@ -144,6 +147,20 @@ export function CatalogFilters({
             </option>
           ))}
         </NativeSelect>
+        <NativeSelect
+          name="kev"
+          defaultValue={params.kev ?? ""}
+          aria-label="CISA KEV listing"
+          onChange={submitNow}
+          className="lg:w-60"
+        >
+          <option value="">Exploitation: any</option>
+          {Object.entries(KEV_FILTERS).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </NativeSelect>
         <Button type="submit" size="sm" className="h-9">
           Search
         </Button>
@@ -192,7 +209,7 @@ export function CatalogFilters({
             </span>
           ) : null}
           <span className="ml-auto text-xs font-normal text-muted-foreground group-open:hidden">
-            Dates, CVSS range, source, vendor and product
+            Dates, CVSS and EPSS ranges, source, vendor and product
           </span>
         </summary>
         <div className="grid gap-3 border-t p-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -294,7 +311,21 @@ export function CatalogFilters({
               ))}
             </NativeSelect>
           </Field>
-          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-3 lg:justify-end">
+          <Field
+            label="EPSS probability"
+            htmlFor="epss_min"
+            hint="Predicted exploitation in 30 days; unscored records are excluded."
+          >
+            <NativeSelect id="epss_min" name="epss_min" defaultValue={params.epss_min ?? ""}>
+              <option value="">Any</option>
+              {Object.entries(EPSS_THRESHOLDS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-2 lg:justify-end">
             <Button type="submit" size="sm">
               Apply filters
             </Button>

@@ -25,6 +25,8 @@ describe("parseCatalogParams", () => {
       source: undefined,
       vendor: undefined,
       product: undefined,
+      kev: undefined,
+      epss_min: undefined,
       sort: "-published_at",
       page: 1,
       page_size: 25,
@@ -62,6 +64,24 @@ describe("parseCatalogParams", () => {
       page: 1,
       page_size: 25,
     });
+  });
+});
+
+describe("exploitation filters", () => {
+  it("maps KEV and EPSS filters to the API and drops invalid values", () => {
+    const params = parseCatalogParams({ kev: "listed", epss_min: "0.1", sort: "-epss" });
+    expect(toApiQuery(params, NOW)).toMatchObject({ kev: true, epss_min: "0.1", sort: "-epss" });
+    expect(toApiQuery(parseCatalogParams({ kev: "not_listed" }), NOW)).toMatchObject({
+      kev: false,
+    });
+    expect(parseCatalogParams({ kev: "yes", epss_min: "2" })).toMatchObject({
+      kev: undefined,
+      epss_min: undefined,
+    });
+    expect(activeFilters(params).map((chip) => chip.label)).toEqual([
+      "Listed in CISA KEV (exploited)",
+      "EPSS ≥ 10%",
+    ]);
   });
 });
 

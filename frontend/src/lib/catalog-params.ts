@@ -19,8 +19,24 @@ export const SORT_OPTIONS = {
   last_modified_at: "Updated (oldest first)",
   "-severity": "CVSS score (highest first)",
   severity: "CVSS score (lowest first)",
+  "-epss": "EPSS probability (highest first)",
+  epss: "EPSS probability (lowest first)",
+  "-kev_added": "Added to KEV (newest first)",
   "-canonical_id": "Identifier (descending)",
   canonical_id: "Identifier (ascending)",
+} as const;
+
+export const KEV_FILTERS = {
+  listed: "Listed in CISA KEV (exploited)",
+  not_listed: "Not listed in CISA KEV",
+} as const;
+export type KevFilter = keyof typeof KEV_FILTERS;
+
+export const EPSS_THRESHOLDS = {
+  "0.01": "EPSS ≥ 1%",
+  "0.1": "EPSS ≥ 10%",
+  "0.5": "EPSS ≥ 50%",
+  "0.9": "EPSS ≥ 90%",
 } as const;
 export type SortOption = keyof typeof SORT_OPTIONS;
 export const DEFAULT_SORT: SortOption = "-published_at";
@@ -43,6 +59,8 @@ export type CatalogParams = {
   source?: string;
   vendor?: string;
   product?: string;
+  kev?: KevFilter;
+  epss_min?: string;
   sort: SortOption;
   page: number;
   page_size: number;
@@ -82,6 +100,13 @@ function cpeName(value: string | undefined): string | undefined {
   return value.toLowerCase();
 }
 
+function probability(value: string | undefined): string | undefined {
+  if (!value || !/^(0(\.\d{1,4})?|1(\.0{1,4})?)$/.test(value)) {
+    return undefined;
+  }
+  return value;
+}
+
 function positiveInt(value: string | undefined, fallback: number): number {
   const number = Number(value);
   return Number.isInteger(number) && number >= 1 ? number : fallback;
@@ -110,6 +135,10 @@ export function parseCatalogParams(searchParams: SearchParams): CatalogParams {
     source: source && /^[a-z][a-z0-9_-]{0,31}$/.test(source) ? source : undefined,
     vendor: cpeName(first(searchParams.vendor)),
     product: cpeName(first(searchParams.product)),
+    kev: ((value) => (value && value in KEV_FILTERS ? (value as KevFilter) : undefined))(
+      first(searchParams.kev),
+    ),
+    epss_min: probability(first(searchParams.epss_min)),
     sort: sort && sort in SORT_OPTIONS ? (sort as SortOption) : DEFAULT_SORT,
     page: positiveInt(first(searchParams.page), 1),
     page_size: (PAGE_SIZES as readonly number[]).includes(pageSize) ? pageSize : DEFAULT_PAGE_SIZE,
@@ -137,6 +166,8 @@ export function toApiQuery(params: CatalogParams, now: Date): Query {
     source: params.source,
     vendor: params.vendor,
     product: params.product,
+    kev: params.kev === "listed" ? true : params.kev === "not_listed" ? false : undefined,
+    epss_min: params.epss_min,
     sort: params.sort,
     page: params.page,
     page_size: params.page_size,
@@ -158,6 +189,8 @@ export function toUrlQuery(params: CatalogParams): Query {
     source: params.source,
     vendor: params.vendor,
     product: params.product,
+    kev: params.kev,
+    epss_min: params.epss_min,
     sort: params.sort === DEFAULT_SORT ? undefined : params.sort,
     page: params.page === 1 ? undefined : params.page,
     page_size: params.page_size === DEFAULT_PAGE_SIZE ? undefined : params.page_size,
@@ -210,6 +243,13 @@ export function activeFilters(params: CatalogParams): ActiveFilter[] {
   if (params.source) add("source", `Source: ${params.source}`, { source: undefined });
   if (params.vendor) add("vendor", `Vendor: ${params.vendor}`, { vendor: undefined });
   if (params.product) add("product", `Product: ${params.product}`, { product: undefined });
+  if (params.kev) add("kev", KEV_FILTERS[params.kev], { kev: undefined });
+  if (params.epss_min) {
+    const label =
+      EPSS_THRESHOLDS[params.epss_min as keyof typeof EPSS_THRESHOLDS] ??
+      `EPSS ≥ ${Number(params.epss_min) * 100}%`;
+    add("epss_min", label, { epss_min: undefined });
+  }
   return filters;
 }
 

@@ -34,6 +34,8 @@ export const SAMPLE: VulnerabilitySummary = {
   sources: ["nvd"],
   products: [{ vendor: "example", product: "example_server" }],
   products_total: 4,
+  kev: null,
+  epss: null,
   first_seen_at: "2026-12-14T09:00:00Z",
   updated_at: "2026-12-15T09:00:00Z",
 };
@@ -51,6 +53,31 @@ describe("VulnerabilityTable", () => {
     expect(within(row).getByText("9.8")).toBeInTheDocument();
     expect(within(row).getByText("example · example server")).toBeInTheDocument();
     expect(within(row).getByText("+3 more")).toBeInTheDocument();
+  });
+
+  it("shows KEV listing and EPSS apart from severity", () => {
+    render(
+      <VulnerabilityTable
+        items={[
+          {
+            ...SAMPLE,
+            kev: {
+              vulnerability_name: "Example RCE",
+              date_added: "2026-12-14",
+              due_date: "2027-01-04",
+              known_ransomware_use: true,
+            },
+            epss: { probability: 0.9431, percentile: 0.999, score_date: "2026-12-15" },
+          },
+        ]}
+        now={NOW}
+        caption="Results"
+      />,
+    );
+    const row = screen.getByTestId("vulnerability-row");
+    expect(within(row).getAllByText("KEV").length).toBeGreaterThan(0);
+    expect(within(row).getByText("94%")).toBeInTheDocument();
+    expect(row.querySelector("[data-severity='critical']")).toBeInTheDocument();
   });
 
   it("shows unknown severity and missing text explicitly", () => {
