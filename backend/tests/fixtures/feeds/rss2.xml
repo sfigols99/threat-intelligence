@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+    <channel>
+        <title>Example Vendor: Security Releases</title>
+        <link>https://vendor.example/en</link>
+        <description></description>
+        <item>
+            <title><![CDATA[Wednesday, March 1, 2099 Security Releases]]></title>
+            <link>https://vendor.example/blog/march-2099-security-releases?utm_source=rss</link>
+            <guid isPermaLink="false">/blog/march-2099-security-releases?4078000000000</guid>
+            <pubDate>Wed, 01 Mar 2099 00:00:00 GMT</pubDate>
+            <description><![CDATA[<p>Fixes <b>CVE-2099-0001</b> and cve-2099-1000 in Widget Server.</p><script>alert("x")</script><p>Upgrade &amp; restart.</p>]]></description>
+        </item>
+        <item>
+            <title>Widget Server 2.4.7 released</title>
+            <link>/blog/widget-server-2-4-7</link>
+            <guid>https://vendor.example/blog/widget-server-2-4-7</guid>
+            <pubDate>Tue, 28 Feb 2099 10:30:00 +0100</pubDate>
+        </item>
+        <item>
+            <title>Unsafe link</title>
+            <link>javascript:alert(1)</link>
+        </item>
+        <item>
+            <link>https://vendor.example/blog/untitled</link>
+        </item>
+    </channel>
+</rss>

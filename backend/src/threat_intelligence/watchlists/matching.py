@@ -18,10 +18,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, cast, false, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, any_, cast, exists, false, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import REGCONFIG
 from sqlalchemy.orm import Session
 
+from threat_intelligence.intelligence.models import IntelligenceItem
 from threat_intelligence.vulnerabilities.models import (
     Vulnerability,
     VulnerabilityAffectedProduct,
@@ -163,3 +164,46 @@ def _identifier_match(
     if entry.kind == WatchKind.ECOSYSTEM.value:
         return target_software is not None and target_software == entry.ecosystem
     return False
+
+
+# --- Intelligence feed items -------------------------------------------------------------
+
+
+def _name_phrase(value: str) -> Any:
+    """A CPE name as a phrase query: "http_server" matches the words "http server"."""
+    return func.phraseto_tsquery(cast(SEARCH_CONFIG, REGCONFIG), value.replace("_", " "))
+
+
+def feed_identifier_condition(entries: Sequence[WatchlistEntry]) -> ColumnElement[bool]:
+    """Items that mention a CVE whose applicability lists a followed technology."""
+    products = affected_product_condition(entries)
+    if products is None:
+        return false()
+    return exists(
+        select(Vulnerability.id).where(
+            Vulnerability.cve_id == any_(IntelligenceItem.cve_ids),
+            Vulnerability.id.in_(vulnerable_products().where(products)),
+        )
+    )
+
+
+def feed_text_condition(entries: Sequence[WatchlistEntry]) -> ColumnElement[bool]:
+    """Items whose title or excerpt mentions a followed name or keyword (potential)."""
+    parts: list[ColumnElement[bool]] = []
+    for entry in entries:
+        name = {
+            WatchKind.VENDOR.value: entry.vendor,
+            WatchKind.PRODUCT.value: entry.product,
+            WatchKind.ECOSYSTEM.value: entry.ecosystem,
+        }.get(entry.kind)
+        if name:
+            parts.append(IntelligenceItem.search_vector.op("@@")(_name_phrase(name)))
+        elif entry.kind == WatchKind.KEYWORD.value and entry.keyword:
+            parts.append(IntelligenceItem.search_vector.op("@@")(keyword_query(entry.keyword)))
+    return or_(*parts) if parts else false()
+
+
+def feed_condition(entries: Sequence[WatchlistEntry]) -> ColumnElement[bool]:
+    if not entries:
+        return false()
+    return or_(feed_identifier_condition(entries), feed_text_condition(entries))

@@ -14,13 +14,15 @@ from threat_intelligence.exploitation.models import EpssScore, KevEntry
 from threat_intelligence.ingestion.connector import SourceConnector
 from threat_intelligence.ingestion.engine import SyncOptions, SyncResult, synchronize_source
 from threat_intelligence.ingestion.models import RunTrigger
-from threat_intelligence.ingestion.sources import epss, kev, nvd
+from threat_intelligence.ingestion.sources import epss, feeds, kev, nvd
 from threat_intelligence.ingestion.storage import (
     PageStore,
     store_epss_page,
+    store_feed_page,
     store_kev_page,
     store_vulnerability_page,
 )
+from threat_intelligence.intelligence.models import IntelligenceItem
 from threat_intelligence.vulnerabilities.models import VulnerabilitySourceRecord
 
 # A scheduled run is skipped while the data is younger than this share of the interval,
@@ -132,7 +134,46 @@ def _definitions() -> dict[str, SourceDefinition]:
             count_records=_count_epss_scores,
         ),
     ]
+    definitions += [_feed_definition(feed) for feed in feeds.FEEDS.values()]
     return {definition.name: definition for definition in definitions}
+
+
+def _feed_definition(feed: feeds.FeedDefinition) -> SourceDefinition:
+    policy = (
+        "titles, links and dates"
+        if feed.content_policy == "metadata"
+        else "titles, links, dates and short excerpts"
+    )
+    return SourceDefinition(
+        name=feeds.feed_source_name(feed.key),
+        display_name=feed.display_name,
+        kind=SourceKind.FEED,
+        description=f"{feed.publisher}. Stores {policy}."
+        + ("" if feed.verified else " URL and terms to be verified before enabling."),
+        attribution=feed.attribution,
+        terms_url=feed.terms_url,
+        enable_variable=f"TI_FEEDS (add {feed.key})",
+        is_enabled=lambda settings: feed.key in settings.feeds,
+        sync_interval=lambda settings: timedelta(minutes=settings.feeds_sync_interval_minutes),
+        initial_window=lambda _settings: feeds.INITIAL_WINDOW,
+        create_connector=lambda _context: feeds.create_feed_connector(feed),
+        store_page=store_feed_page,
+        count_records=_count_feed_items(feed.key),
+    )
+
+
+def _count_feed_items(source: str) -> Callable[[Session], int]:
+    def count(db: Session) -> int:
+        return (
+            db.scalar(
+                select(func.count())
+                .select_from(IntelligenceItem)
+                .where(IntelligenceItem.source == source)
+            )
+            or 0
+        )
+
+    return count
 
 
 def _count_active_kev_entries(db: Session) -> int:

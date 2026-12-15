@@ -54,6 +54,7 @@ APPLICATION_TABLES = (
     "kev_entries",
     "epss_scores",
     "watchlist_entries",
+    "intelligence_items",
 )
 
 

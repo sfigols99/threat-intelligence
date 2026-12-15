@@ -12,6 +12,7 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from threat_intelligence.api.feed_schemas import FeedItemRead
 from threat_intelligence.api.patterns import CPE_COMPONENT_PATTERN
 from threat_intelligence.api.watchlist_schemas import WatchlistMatchRead
 from threat_intelligence.exploitation.models import EpssScore, KevEntry
@@ -471,6 +472,9 @@ class VulnerabilityDetailRead(VulnerabilitySummary):
     epss_score: EpssDetailRead | None
     watchlist_matches: list[WatchlistMatchRead] = Field(
         description="Your watchlist entries this vulnerability matches, with evidence."
+    )
+    related_intelligence: list[FeedItemRead] = Field(
+        description="Recent feed items that mention this CVE identifier."
     )
 
 

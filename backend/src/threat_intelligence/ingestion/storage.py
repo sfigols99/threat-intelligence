@@ -21,6 +21,8 @@ from threat_intelligence.exploitation.store import (
     upsert_kev_entry,
 )
 from threat_intelligence.ingestion.connector import RecordFailure, SourcePage
+from threat_intelligence.intelligence.domain import FeedItemRecord
+from threat_intelligence.intelligence.store import upsert_feed_item
 from threat_intelligence.vulnerabilities.domain import SourceVulnerability
 from threat_intelligence.vulnerabilities.store import (
     CanonicalConflictError,
@@ -158,6 +160,20 @@ def _upsert_one_epss(db: Session, record: EpssRecord, fetched_at: datetime) -> U
     if created:
         return UpsertOutcome.CREATED
     return UpsertOutcome.UPDATED if updated else UpsertOutcome.UNCHANGED
+
+
+def store_feed_page(
+    db: Session, page: SourcePage[FeedItemRecord], fetched_at: datetime
+) -> StoreResult:
+    """Page store of intelligence feeds. Items that leave a feed are kept (feeds roll)."""
+    return store_each(
+        db,
+        page.records,
+        upsert_feed_item,
+        lambda record: record.item_key[:64],
+        fetched_at,
+        source=page.records[0].source if page.records else "feed",
+    )
 
 
 def db_error_fields(exc: Exception) -> dict[str, Any]:

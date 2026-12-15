@@ -93,7 +93,10 @@ def validate_endpoint(url: str, allowed_hosts: frozenset[str]) -> str:
 
 
 class JsonSourceClient:
-    """GET a JSON document from one fixed endpoint with the controls described above."""
+    """GET a document from one fixed endpoint with the controls described above.
+
+    ``get_json`` decodes JSON; ``get_bytes`` returns the bounded raw body (e.g. XML feeds).
+    """
 
     def __init__(
         self,
@@ -105,6 +108,7 @@ class JsonSourceClient:
         rate_limiter: MinIntervalRateLimiter,
         retry: RetryPolicy,
         headers: Mapping[str, str] | None = None,
+        accept: str = "application/json",
         transport: httpx2.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
         rng: Callable[[], float] = random.random,
@@ -116,7 +120,7 @@ class JsonSourceClient:
         self._sleep = sleep
         self._rng = rng
         self._client = httpx2.Client(
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})},
+            headers={"User-Agent": USER_AGENT, "Accept": accept, **(headers or {})},
             timeout=httpx2.Timeout(timeout_seconds, connect=min(10.0, timeout_seconds)),
             follow_redirects=False,
             transport=transport,
@@ -134,6 +138,14 @@ class JsonSourceClient:
 
     def get_json(self, params: Mapping[str, str | int]) -> Any:
         """Return the decoded JSON body, retrying transient failures a bounded number of times."""
+        body = self.get_bytes(params)
+        try:
+            return json.loads(body)
+        except (ValueError, RecursionError):
+            raise MalformedResponseError("response is not valid JSON") from None
+
+    def get_bytes(self, params: Mapping[str, str | int]) -> bytes:
+        """Return the raw, size-bounded body; transient failures are retried (bounded)."""
         for attempt in range(1, self.retry.max_attempts + 1):
             self.rate_limiter.wait()
             try:
@@ -158,7 +170,7 @@ class JsonSourceClient:
                 self._sleep(delay)
         raise AssertionError("unreachable")  # pragma: no cover
 
-    def _attempt(self, params: Mapping[str, str | int]) -> Any:
+    def _attempt(self, params: Mapping[str, str | int]) -> bytes:
         try:
             with self._client.stream("GET", self.endpoint, params=dict(params)) as response:
                 status = response.status_code
@@ -168,15 +180,11 @@ class JsonSourceClient:
                     raise SourceRequestRejectedError(f"unexpected redirect (HTTP {status})")
                 if status != 200:
                     raise SourceRequestRejectedError(f"request rejected (HTTP {status})")
-                body = self._read_bounded(response)
+                return self._read_bounded(response)
         except httpx2.TimeoutException:
             raise _RetryableError("request timed out", None) from None
         except httpx2.TransportError:
             raise _RetryableError("connection error", None) from None
-        try:
-            return json.loads(body)
-        except (ValueError, RecursionError):
-            raise MalformedResponseError("response is not valid JSON") from None
 
     def _read_bounded(self, response: httpx2.Response) -> bytes:
         declared = response.headers.get("content-length")

@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Query, status
 
 from threat_intelligence.api.deps import CurrentUser, DbSession
+from threat_intelligence.api.feed_schemas import FeedItemRead
 from threat_intelligence.api.intelligence_schemas import (
     AffectedProductRead,
     CvssMetricRead,
@@ -21,8 +22,10 @@ from threat_intelligence.api.intelligence_schemas import (
     VulnerabilitySummary,
     WeaknessRead,
 )
+from threat_intelligence.api.routes.feed import source_names
 from threat_intelligence.api.watchlist_schemas import WatchlistMatchRead
 from threat_intelligence.ingestion.registry import SOURCES
+from threat_intelligence.intelligence.queries import items_mentioning
 from threat_intelligence.vulnerabilities.queries import (
     VulnerabilityFilters,
     get_vulnerability_detail,
@@ -38,6 +41,7 @@ from threat_intelligence.watchlists.service import list_entries
 
 router = APIRouter(prefix="/vulnerabilities", tags=["vulnerabilities"])
 
+RELATED_ITEMS = 10
 IDENTIFIER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
 
 
@@ -148,6 +152,14 @@ def get_vulnerability(
         epss_score=EpssDetailRead.build_detail(detail.epss, SOURCES["epss"].attribution)
         if detail.epss
         else None,
+        related_intelligence=[
+            FeedItemRead.build(item, source_names())
+            for item in (
+                items_mentioning(db, detail.vulnerability.cve_id, RELATED_ITEMS)
+                if detail.vulnerability.cve_id
+                else []
+            )
+        ],
         watchlist_matches=[
             WatchlistMatchRead.build(match, by_id[match.entry_id]) for match in matches
         ],

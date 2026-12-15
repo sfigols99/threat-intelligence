@@ -9,6 +9,7 @@ from threat_intelligence.accounts import models  # noqa: F401  (registers tables
 from threat_intelligence.db import Base
 from threat_intelligence.exploitation import models as _exploitation_models  # noqa: F401
 from threat_intelligence.ingestion import models as _ingestion_models  # noqa: F401
+from threat_intelligence.intelligence import models as _intelligence_models  # noqa: F401
 from threat_intelligence.system.migrations import current_heads, expected_heads
 from threat_intelligence.vulnerabilities import models as _vulnerability_models  # noqa: F401
 from threat_intelligence.watchlists import models as _watchlist_models  # noqa: F401
@@ -47,6 +48,7 @@ def test_downgrade_and_upgrade_roundtrip(engine: Engine) -> None:
         "kev_entries",
         "epss_scores",
         "watchlist_entries",
+        "intelligence_items",
     } <= set(inspect(engine).get_table_names())
 
 
