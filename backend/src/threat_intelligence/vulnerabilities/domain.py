@@ -108,6 +108,8 @@ class AffectedProduct:
     version_start_excluding: str | None = None
     version_end_including: str | None = None
     version_end_excluding: str | None = None
+    # CPE target_sw: the environment the product runs in (e.g. node.js); None if any/NA.
+    target_software: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

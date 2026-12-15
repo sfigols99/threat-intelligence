@@ -3,8 +3,9 @@
 Data-only migration: recomputes ``vulnerabilities.search_vector`` so that searching for
 "apache http server" finds vulnerabilities whose CPE applicability names
 ``apache:http_server``. The document matches ``vulnerabilities.store.refresh_vulnerability``:
-identifier, CVE identifier, title, description, then up to 50 distinct vulnerable
-vendor/product pairs ordered by the database, with CPE underscores read as spaces.
+identifier, CVE identifier, title, description, then up to 50 distinct vendor/product
+pairs stated as vulnerable (excluding negated nodes) ordered by the database, with CPE
+underscores read as spaces.
 
 Revision ID: 0003
 Revises: 0002
@@ -33,6 +34,7 @@ UPDATE vulnerabilities v SET search_vector = to_tsvector(
             JOIN vulnerability_source_records sr ON sr.id = ap.source_record_id
             WHERE sr.vulnerability_id = v.id
               AND ap.vulnerable
+              AND NOT ap.node_negate
               AND ap.vendor IS NOT NULL
               AND ap.product IS NOT NULL
             ORDER BY ap.vendor, ap.product

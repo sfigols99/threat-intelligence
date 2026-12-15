@@ -242,6 +242,7 @@ def _insert_evidence(db: Session, source_record_id: uuid.UUID, record: SourceVul
                     "version_start_excluding": product.version_start_excluding,
                     "version_end_including": product.version_end_including,
                     "version_end_excluding": product.version_end_excluding,
+                    "target_software": product.target_software,
                 }
                 for product in record.affected_products
             ],
@@ -328,6 +329,7 @@ def _product_search_terms(db: Session, vulnerability_id: uuid.UUID) -> str | Non
         .where(
             VulnerabilitySourceRecord.vulnerability_id == vulnerability_id,
             VulnerabilityAffectedProduct.vulnerable.is_(True),
+            VulnerabilityAffectedProduct.node_negate.is_(False),
             VulnerabilityAffectedProduct.vendor.is_not(None),
             VulnerabilityAffectedProduct.product.is_not(None),
         )

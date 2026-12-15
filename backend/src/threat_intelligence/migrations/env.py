@@ -11,6 +11,7 @@ from threat_intelligence.db import Base
 from threat_intelligence.exploitation import models as _exploitation_models  # noqa: F401
 from threat_intelligence.ingestion import models as _ingestion_models  # noqa: F401
 from threat_intelligence.vulnerabilities import models as _vulnerability_models  # noqa: F401
+from threat_intelligence.watchlists import models as _watchlist_models  # noqa: F401
 
 config = context.config
 target_metadata = Base.metadata

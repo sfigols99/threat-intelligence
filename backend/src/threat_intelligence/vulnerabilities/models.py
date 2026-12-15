@@ -184,6 +184,7 @@ class VulnerabilityAffectedProduct(_SourceRecordChild, Base):
         CheckConstraint(f"node_operator IN {OPERATOR_VALUES}", name="node_operator"),
         CheckConstraint("configuration_index >= 0 AND node_index >= 0", name="indexes"),
         Index("ix_vulnerability_affected_products_vendor_product", "vendor", "product"),
+        Index("ix_vulnerability_affected_products_target_software", "target_software"),
     )
 
     configuration_index: Mapped[int] = mapped_column(Integer)
@@ -202,3 +203,4 @@ class VulnerabilityAffectedProduct(_SourceRecordChild, Base):
     version_start_excluding: Mapped[str | None] = mapped_column(String(255))
     version_end_including: Mapped[str | None] = mapped_column(String(255))
     version_end_excluding: Mapped[str | None] = mapped_column(String(255))
+    target_software: Mapped[str | None] = mapped_column(String(255))

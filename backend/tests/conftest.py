@@ -53,6 +53,7 @@ APPLICATION_TABLES = (
     "ingestion_source_states",
     "kev_entries",
     "epss_scores",
+    "watchlist_entries",
 )
 
 

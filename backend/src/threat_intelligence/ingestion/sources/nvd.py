@@ -402,6 +402,7 @@ def _affected_products(configurations: Sequence[_Configuration]) -> list[Affecte
                         version_start_excluding=match.version_start_excluding,
                         version_end_including=match.version_end_including,
                         version_end_excluding=match.version_end_excluding,
+                        target_software=cpe23_target_software(match.criteria),
                     )
                 )
                 if len(result) > MAX_AFFECTED_PRODUCTS:
@@ -409,14 +410,14 @@ def _affected_products(configurations: Sequence[_Configuration]) -> list[Affecte
     return result
 
 
-def parse_cpe23(cpe: str) -> tuple[str | None, str | None, str | None, str | None]:
-    """Split a CPE 2.3 formatted string into part, vendor, product and version.
+def cpe23_components(cpe: str) -> list[str] | None:
+    """Split a CPE 2.3 formatted string into its 13 components, honoring escapes.
 
     Values are returned verbatim (including CPE escapes and the ``*``/``-`` logical
-    values). Anything that is not a well-formed 13-component CPE 2.3 string yields Nones.
+    values). Anything that is not a well-formed 13-component CPE 2.3 string yields None.
     """
     if not cpe.startswith("cpe:2.3:"):
-        return None, None, None, None
+        return None
     components: list[str] = []
     current: list[str] = []
     escaped = False
@@ -434,9 +435,28 @@ def parse_cpe23(cpe: str) -> tuple[str | None, str | None, str | None, str | Non
             current.append(char)
     components.append("".join(current))
     if len(components) != 13 or components[2] not in {"a", "o", "h", "*", "-"}:
+        return None
+    return components
+
+
+def parse_cpe23(cpe: str) -> tuple[str | None, str | None, str | None, str | None]:
+    """Part, vendor, product and version of a CPE 2.3 string (see :func:`cpe23_components`)."""
+    components = cpe23_components(cpe)
+    if components is None:
         return None, None, None, None
     part, vendor, product, version = components[2:6]
     return part, vendor or None, product or None, version or None
+
+
+def cpe23_target_software(cpe: str) -> str | None:
+    """The software environment a product runs in (CPE ``target_sw``, e.g. ``node.js``).
+
+    ``*`` (any) and ``-`` (not applicable) mean no specific environment: None.
+    """
+    components = cpe23_components(cpe)
+    if components is None or components[10] in {"", "*", "-"}:
+        return None
+    return components[10]
 
 
 def format_timestamp(value: datetime) -> str:

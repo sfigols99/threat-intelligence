@@ -12,6 +12,8 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from threat_intelligence.api.patterns import CPE_COMPONENT_PATTERN
+from threat_intelligence.api.watchlist_schemas import WatchlistMatchRead
 from threat_intelligence.exploitation.models import EpssScore, KevEntry
 from threat_intelligence.ingestion.models import IngestionRun
 from threat_intelligence.ingestion.status import Freshness, SourceStatus, SyncStatus
@@ -29,8 +31,6 @@ from threat_intelligence.vulnerabilities.queries import ProductPreview, Vulnerab
 MAX_PAGE_SIZE = 100
 # Deep offsets are refused to keep queries bounded; narrow the filters instead.
 MAX_RESULT_WINDOW = 10_000
-# A CPE vendor or product component: no whitespace or control characters.
-CPE_COMPONENT_PATTERN = r"^[^\s\x00-\x1f\x7f]{1,255}$"
 
 
 class SeverityFilter(StrEnum):
@@ -98,6 +98,9 @@ class VulnerabilityListQuery(BaseModel):
     )
     epss_max: Decimal | None = Field(
         default=None, ge=0, le=1, description="Maximum EPSS probability (0-1, inclusive)."
+    )
+    watchlist: bool = Field(
+        default=False, description="Only vulnerabilities matching your technology watchlist."
     )
     sort: VulnerabilitySort = VulnerabilitySort.PUBLISHED_DESC
     page: int = Field(default=1, ge=1)
@@ -211,6 +214,10 @@ class VulnerabilitySummary(BaseModel):
         default=None, description="null when the CVE is not listed in the CISA KEV catalog."
     )
     epss: EpssRead | None = Field(default=None, description="null when no EPSS score is known.")
+    watchlist_match: bool = Field(
+        default=False,
+        description="Matches at least one of your watchlist entries (identifier or text).",
+    )
     first_seen_at: datetime
     updated_at: datetime
 
@@ -462,6 +469,9 @@ class VulnerabilityDetailRead(VulnerabilitySummary):
         description="The KEV entry, including one removed from the catalog (see removed_at)."
     )
     epss_score: EpssDetailRead | None
+    watchlist_matches: list[WatchlistMatchRead] = Field(
+        description="Your watchlist entries this vulnerability matches, with evidence."
+    )
 
 
 class FailureSampleRead(BaseModel):

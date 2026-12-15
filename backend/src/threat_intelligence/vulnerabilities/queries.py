@@ -91,6 +91,8 @@ class VulnerabilityFilters:
     # EPSS probability range; vulnerabilities without a score are excluded when set.
     epss_min: Decimal | None = None
     epss_max: Decimal | None = None
+    # Restricts results to a precomputed condition (the caller's watchlist).
+    watchlist_condition: ColumnElement[bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +189,8 @@ def _apply_filters(statement: Select[Any], filters: VulnerabilityFilters) -> Sel
         if filters.epss_max is not None:
             scored = scored.where(EpssScore.probability <= filters.epss_max)
         statement = statement.where(Vulnerability.cve_id.in_(scored))
+    if filters.watchlist_condition is not None:
+        statement = statement.where(filters.watchlist_condition)
     return statement
 
 

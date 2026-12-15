@@ -21,6 +21,7 @@ from threat_intelligence.api.intelligence_schemas import (
     VulnerabilitySummary,
     WeaknessRead,
 )
+from threat_intelligence.api.watchlist_schemas import WatchlistMatchRead
 from threat_intelligence.ingestion.registry import SOURCES
 from threat_intelligence.vulnerabilities.queries import (
     VulnerabilityFilters,
@@ -28,6 +29,12 @@ from threat_intelligence.vulnerabilities.queries import (
     list_vulnerabilities,
     product_previews,
 )
+from threat_intelligence.watchlists.matching import (
+    matched_vulnerability_ids,
+    vulnerability_condition,
+    vulnerability_matches,
+)
+from threat_intelligence.watchlists.service import list_entries
 
 router = APIRouter(prefix="/vulnerabilities", tags=["vulnerabilities"])
 
@@ -36,9 +43,11 @@ IDENTIFIER_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
 
 @router.get("")
 def list_catalog(
-    query: Annotated[VulnerabilityListQuery, Query()], db: DbSession, _user: CurrentUser
+    query: Annotated[VulnerabilityListQuery, Query()], db: DbSession, user: CurrentUser
 ) -> VulnerabilityPage:
     """List vulnerabilities with filters, search, deterministic sorting and bounded pages."""
+    # The caller's own entries only (ADR 0003): watchlists are user-owned.
+    entries = list_entries(db, user.id)
     listing = list_vulnerabilities(
         db,
         VulnerabilityFilters(
@@ -57,11 +66,13 @@ def list_catalog(
             kev=query.kev,
             epss_min=query.epss_min,
             epss_max=query.epss_max,
+            watchlist_condition=vulnerability_condition(entries) if query.watchlist else None,
         ),
         query.sort,
         offset=(query.page - 1) * query.page_size,
         limit=query.page_size,
     )
+    watched = matched_vulnerability_ids(db, entries, [item.id for item in listing.items])
     return VulnerabilityPage(
         items=[
             VulnerabilitySummary.build(
@@ -70,7 +81,7 @@ def list_catalog(
                 listing.products.get(item.id),
                 listing.kev.get(item.cve_id) if item.cve_id else None,
                 listing.epss.get(item.cve_id) if item.cve_id else None,
-            )
+            ).model_copy(update={"watchlist_match": item.id in watched})
             for item in listing.items
         ],
         page=query.page,
@@ -92,12 +103,15 @@ def get_vulnerability(
         ),
     ],
     db: DbSession,
-    _user: CurrentUser,
+    user: CurrentUser,
 ) -> VulnerabilityDetailRead:
     detail = get_vulnerability_detail(db, identifier)
     if detail is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Vulnerability not found")
     sources = detail.record_sources
+    entries = list_entries(db, user.id)
+    by_id = {entry.id: entry for entry in entries}
+    matches = vulnerability_matches(db, entries, detail.vulnerability.id)
     summary = VulnerabilitySummary.build(
         detail.vulnerability,
         list(dict.fromkeys(record.source for record in detail.source_records)),
@@ -106,7 +120,7 @@ def get_vulnerability(
         detail.epss,
     )
     return VulnerabilityDetailRead(
-        **summary.model_dump(),
+        **summary.model_copy(update={"watchlist_match": bool(matches)}).model_dump(),
         cvss_metrics=[
             CvssMetricRead.build(row, sources[row.source_record_id]) for row in detail.cvss_metrics
         ],
@@ -134,4 +148,7 @@ def get_vulnerability(
         epss_score=EpssDetailRead.build_detail(detail.epss, SOURCES["epss"].attribution)
         if detail.epss
         else None,
+        watchlist_matches=[
+            WatchlistMatchRead.build(match, by_id[match.entry_id]) for match in matches
+        ],
     )
