@@ -5,13 +5,14 @@ reported as zero, "none" or an empty string.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from threat_intelligence.exploitation.models import EpssScore, KevEntry
 from threat_intelligence.ingestion.models import IngestionRun
 from threat_intelligence.ingestion.status import Freshness, SourceStatus, SyncStatus
 from threat_intelligence.vulnerabilities.domain import AssessorType, CvssVersion, Severity
@@ -87,6 +88,17 @@ class VulnerabilityListQuery(BaseModel):
         pattern=CPE_COMPONENT_PATTERN,
         description="CPE product name (e.g. http_server); vulnerable applicability entries only.",
     )
+    kev: bool | None = Field(
+        default=None,
+        description="true: listed in the CISA KEV catalog; false: not listed (not evidence of "
+        "non-exploitation).",
+    )
+    epss_min: Decimal | None = Field(
+        default=None, ge=0, le=1, description="Minimum EPSS probability (0-1, inclusive)."
+    )
+    epss_max: Decimal | None = Field(
+        default=None, ge=0, le=1, description="Maximum EPSS probability (0-1, inclusive)."
+    )
     sort: VulnerabilitySort = VulnerabilitySort.PUBLISHED_DESC
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=25, ge=1, le=MAX_PAGE_SIZE)
@@ -111,6 +123,12 @@ class VulnerabilityListQuery(BaseModel):
             and self.cvss_min > self.cvss_max
         ):
             raise ValueError("cvss_min must not be greater than cvss_max")
+        if (
+            self.epss_min is not None
+            and self.epss_max is not None
+            and self.epss_min > self.epss_max
+        ):
+            raise ValueError("epss_min must not be greater than epss_max")
         if self.page * self.page_size > MAX_RESULT_WINDOW:
             raise ValueError(f"page * page_size must not exceed {MAX_RESULT_WINDOW}")
         return self
@@ -129,6 +147,42 @@ class SeverityRead(BaseModel):
     vector: str | None
     assessor: str | None
     source: str
+
+
+class KevRead(BaseModel):
+    """CISA KEV listing: confirmed exploitation in the wild, as published by CISA."""
+
+    vulnerability_name: str
+    date_added: date
+    due_date: date | None
+    known_ransomware_use: bool | None = Field(
+        description="true when CISA lists known ransomware campaign use; null when unknown."
+    )
+
+    @classmethod
+    def build(cls, entry: KevEntry) -> Self:
+        return cls(
+            vulnerability_name=entry.vulnerability_name,
+            date_added=entry.date_added,
+            due_date=entry.due_date,
+            known_ransomware_use=entry.known_ransomware_use,
+        )
+
+
+class EpssRead(BaseModel):
+    """FIRST EPSS: a probability of exploitation in the next 30 days. Not a severity."""
+
+    probability: float
+    percentile: float
+    score_date: date
+
+    @classmethod
+    def build(cls, score: EpssScore) -> Self:
+        return cls(
+            probability=float(score.probability),
+            percentile=float(score.percentile),
+            score_date=score.score_date,
+        )
 
 
 class ProductRefRead(BaseModel):
@@ -153,6 +207,10 @@ class VulnerabilitySummary(BaseModel):
     products_total: int = Field(
         default=0, description="Distinct vulnerable vendor/product pairs (0 when none stated)."
     )
+    kev: KevRead | None = Field(
+        default=None, description="null when the CVE is not listed in the CISA KEV catalog."
+    )
+    epss: EpssRead | None = Field(default=None, description="null when no EPSS score is known.")
     first_seen_at: datetime
     updated_at: datetime
 
@@ -162,6 +220,8 @@ class VulnerabilitySummary(BaseModel):
         vulnerability: Vulnerability,
         sources: list[str],
         products: ProductPreview | None = None,
+        kev: KevEntry | None = None,
+        epss: EpssScore | None = None,
     ) -> Self:
         severity = None
         if (
@@ -193,6 +253,8 @@ class VulnerabilitySummary(BaseModel):
                 for ref in (products.items if products else [])
             ],
             products_total=products.total if products else 0,
+            kev=KevRead.build(kev) if kev is not None and kev.removed_at is None else None,
+            epss=EpssRead.build(epss) if epss is not None else None,
             first_seen_at=vulnerability.first_seen_at,
             updated_at=vulnerability.updated_at,
         )
@@ -340,6 +402,54 @@ class SourceRecordRead(BaseModel):
         )
 
 
+class KevDetailRead(KevRead):
+    vendor_project: str
+    product: str
+    short_description: str
+    required_action: str
+    notes: str | None
+    reference_urls: list[str] = Field(description="URLs from CISA's notes; never fetched.")
+    cwes: list[str]
+    catalog_version: str | None
+    first_seen_at: datetime
+    last_changed_at: datetime
+    removed_at: datetime | None = Field(
+        description="When a complete catalog snapshot stopped listing the entry."
+    )
+    attribution: str
+
+    @classmethod
+    def build_detail(cls, entry: KevEntry, attribution: str) -> Self:
+        return cls(
+            **KevRead.build(entry).model_dump(),
+            vendor_project=entry.vendor_project,
+            product=entry.product,
+            short_description=entry.short_description,
+            required_action=entry.required_action,
+            notes=entry.notes,
+            reference_urls=list(entry.reference_urls),
+            cwes=list(entry.cwes),
+            catalog_version=entry.catalog_version,
+            first_seen_at=entry.first_seen_at,
+            last_changed_at=entry.last_changed_at,
+            removed_at=entry.removed_at,
+            attribution=attribution,
+        )
+
+
+class EpssDetailRead(EpssRead):
+    last_changed_at: datetime
+    attribution: str
+
+    @classmethod
+    def build_detail(cls, score: EpssScore, attribution: str) -> Self:
+        return cls(
+            **EpssRead.build(score).model_dump(),
+            last_changed_at=score.last_changed_at,
+            attribution=attribution,
+        )
+
+
 class VulnerabilityDetailRead(VulnerabilitySummary):
     cvss_metrics: list[CvssMetricRead]
     weaknesses: list[WeaknessRead]
@@ -348,6 +458,10 @@ class VulnerabilityDetailRead(VulnerabilitySummary):
     affected_products_total: int
     affected_products_truncated: bool
     source_records: list[SourceRecordRead]
+    kev_entry: KevDetailRead | None = Field(
+        description="The KEV entry, including one removed from the catalog (see removed_at)."
+    )
+    epss_score: EpssDetailRead | None
 
 
 class FailureSampleRead(BaseModel):
@@ -404,6 +518,9 @@ class IngestionRunRead(BaseModel):
 class SourceStatusRead(BaseModel):
     source: str
     display_name: str
+    kind: Literal["vulnerabilities", "enrichment", "feed"]
+    description: str
+    enable_variable: str
     enabled: bool
     status: SyncStatus
     freshness: Freshness = Field(
@@ -428,6 +545,9 @@ class SourceStatusRead(BaseModel):
         return cls(
             source=status.definition.name,
             display_name=status.definition.display_name,
+            kind=status.definition.kind.value,
+            description=status.definition.description,
+            enable_variable=status.definition.enable_variable,
             enabled=status.enabled,
             status=status.status,
             freshness=status.freshness,

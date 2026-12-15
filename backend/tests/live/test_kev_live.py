@@ -1,6 +1,6 @@
 """Opt-in check against the real CISA KEV feed. Never runs in CI.
 
-    TI_LIVE_KEV_TESTS=1 uv run pytest tests/live/test_kev_live.py -v
+TI_LIVE_KEV_TESTS=1 uv run pytest tests/live/test_kev_live.py -v
 """
 
 import os

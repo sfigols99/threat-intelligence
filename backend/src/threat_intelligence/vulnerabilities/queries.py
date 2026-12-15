@@ -14,6 +14,12 @@ from sqlalchemy import ColumnElement, Select, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import REGCONFIG
 from sqlalchemy.orm import Session
 
+from threat_intelligence.exploitation.models import EpssScore, KevEntry
+from threat_intelligence.exploitation.queries import (
+    active_kev_ids,
+    epss_scores_for,
+    kev_entries_for,
+)
 from threat_intelligence.vulnerabilities.models import (
     Vulnerability,
     VulnerabilityAffectedProduct,
@@ -39,6 +45,10 @@ class VulnerabilitySort(StrEnum):
     SEVERITY_ASC = "severity"
     ID_ASC = "canonical_id"
     ID_DESC = "-canonical_id"
+    # Exploitation context; records without the value sort last in both directions.
+    EPSS_DESC = "-epss"
+    EPSS_ASC = "epss"
+    KEV_ADDED_DESC = "-kev_added"
 
 
 _ORDERING: dict[VulnerabilitySort, tuple[ColumnElement[Any], ...]] = {
@@ -50,6 +60,9 @@ _ORDERING: dict[VulnerabilitySort, tuple[ColumnElement[Any], ...]] = {
     VulnerabilitySort.SEVERITY_ASC: (Vulnerability.severity_score.asc().nulls_last(),),
     VulnerabilitySort.ID_ASC: (),
     VulnerabilitySort.ID_DESC: (Vulnerability.canonical_id.desc(),),
+    VulnerabilitySort.EPSS_DESC: (EpssScore.probability.desc().nulls_last(),),
+    VulnerabilitySort.EPSS_ASC: (EpssScore.probability.asc().nulls_last(),),
+    VulnerabilitySort.KEV_ADDED_DESC: (KevEntry.date_added.desc().nulls_last(),),
 }
 
 
@@ -72,6 +85,12 @@ class VulnerabilityFilters:
     # applicability entries only.
     vendor: str | None = None
     product: str | None = None
+    # True: listed in the CISA KEV catalog; False: not listed (which is not evidence that
+    # a vulnerability is not exploited).
+    kev: bool | None = None
+    # EPSS probability range; vulnerabilities without a score are excluded when set.
+    epss_min: Decimal | None = None
+    epss_max: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +113,8 @@ class VulnerabilityListing:
     total: int
     sources: dict[uuid.UUID, list[str]]
     products: dict[uuid.UUID, ProductPreview] = field(default_factory=dict)
+    kev: dict[str, KevEntry] = field(default_factory=dict)
+    epss: dict[str, EpssScore] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +127,9 @@ class VulnerabilityDetail:
     affected_products: list[VulnerabilityAffectedProduct]
     affected_products_total: int
     record_sources: dict[uuid.UUID, str] = field(default_factory=dict)
+    # Includes an entry removed from the catalog, so its history stays visible.
+    kev: KevEntry | None = None
+    epss: EpssScore | None = None
 
 
 def _apply_filters(statement: Select[Any], filters: VulnerabilityFilters) -> Select[Any]:
@@ -150,6 +174,30 @@ def _apply_filters(statement: Select[Any], filters: VulnerabilityFilters) -> Sel
         statement = statement.where(Vulnerability.severity_score <= filters.cvss_max)
     if filters.vendor or filters.product:
         statement = statement.where(_affects_product(filters.vendor, filters.product))
+    if filters.kev is True:
+        statement = statement.where(Vulnerability.cve_id.in_(active_kev_ids()))
+    elif filters.kev is False:
+        statement = statement.where(
+            or_(Vulnerability.cve_id.is_(None), Vulnerability.cve_id.not_in(active_kev_ids()))
+        )
+    if filters.epss_min is not None or filters.epss_max is not None:
+        scored = select(EpssScore.cve_id)
+        if filters.epss_min is not None:
+            scored = scored.where(EpssScore.probability >= filters.epss_min)
+        if filters.epss_max is not None:
+            scored = scored.where(EpssScore.probability <= filters.epss_max)
+        statement = statement.where(Vulnerability.cve_id.in_(scored))
+    return statement
+
+
+def _join_for_sort(statement: Select[Any], sort: VulnerabilitySort) -> Select[Any]:
+    if sort in {VulnerabilitySort.EPSS_DESC, VulnerabilitySort.EPSS_ASC}:
+        return statement.outerjoin(EpssScore, EpssScore.cve_id == Vulnerability.cve_id)
+    if sort == VulnerabilitySort.KEV_ADDED_DESC:
+        return statement.outerjoin(
+            KevEntry,
+            (KevEntry.cve_id == Vulnerability.cve_id) & KevEntry.removed_at.is_(None),
+        )
     return statement
 
 
@@ -198,13 +246,21 @@ def list_vulnerabilities(
         else Vulnerability.canonical_id.asc()
     )
     items = list(
-        db.scalars(filtered.order_by(*_ORDERING[sort], tie_breaker).offset(offset).limit(limit))
+        db.scalars(
+            _join_for_sort(filtered, sort)
+            .order_by(*_ORDERING[sort], tie_breaker)
+            .offset(offset)
+            .limit(limit)
+        )
     )
+    cve_ids = [item.cve_id for item in items if item.cve_id]
     return VulnerabilityListing(
         items=items,
         total=total,
         sources=_sources_for(db, items),
         products=product_previews(db, [item.id for item in items]),
+        kev=kev_entries_for(db, cve_ids),
+        epss=epss_scores_for(db, cve_ids),
     )
 
 
@@ -325,4 +381,12 @@ def get_vulnerability_detail(db: Session, identifier: str) -> VulnerabilityDetai
         affected_products=children(VulnerabilityAffectedProduct, MAX_AFFECTED_PRODUCTS_IN_DETAIL),
         affected_products_total=affected_total or 0,
         record_sources={record.id: record.source for record in records},
+        kev=kev_entries_for(db, [vulnerability.cve_id], include_removed=True).get(
+            vulnerability.cve_id
+        )
+        if vulnerability.cve_id
+        else None,
+        epss=epss_scores_for(db, [vulnerability.cve_id]).get(vulnerability.cve_id)
+        if vulnerability.cve_id
+        else None,
     )

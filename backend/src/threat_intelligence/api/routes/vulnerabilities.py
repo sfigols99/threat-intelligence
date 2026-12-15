@@ -11,6 +11,8 @@ from threat_intelligence.api.deps import CurrentUser, DbSession
 from threat_intelligence.api.intelligence_schemas import (
     AffectedProductRead,
     CvssMetricRead,
+    EpssDetailRead,
+    KevDetailRead,
     ReferenceRead,
     SourceRecordRead,
     VulnerabilityDetailRead,
@@ -52,6 +54,9 @@ def list_catalog(
             cvss_max=query.cvss_max,
             vendor=query.vendor,
             product=query.product,
+            kev=query.kev,
+            epss_min=query.epss_min,
+            epss_max=query.epss_max,
         ),
         query.sort,
         offset=(query.page - 1) * query.page_size,
@@ -60,7 +65,11 @@ def list_catalog(
     return VulnerabilityPage(
         items=[
             VulnerabilitySummary.build(
-                item, listing.sources.get(item.id, []), listing.products.get(item.id)
+                item,
+                listing.sources.get(item.id, []),
+                listing.products.get(item.id),
+                listing.kev.get(item.cve_id) if item.cve_id else None,
+                listing.epss.get(item.cve_id) if item.cve_id else None,
             )
             for item in listing.items
         ],
@@ -93,6 +102,8 @@ def get_vulnerability(
         detail.vulnerability,
         list(dict.fromkeys(record.source for record in detail.source_records)),
         product_previews(db, [detail.vulnerability.id]).get(detail.vulnerability.id),
+        detail.kev,
+        detail.epss,
     )
     return VulnerabilityDetailRead(
         **summary.model_dump(),
@@ -117,4 +128,10 @@ def get_vulnerability(
             )
             for record in detail.source_records
         ],
+        kev_entry=KevDetailRead.build_detail(detail.kev, SOURCES["cisa_kev"].attribution)
+        if detail.kev
+        else None,
+        epss_score=EpssDetailRead.build_detail(detail.epss, SOURCES["epss"].attribution)
+        if detail.epss
+        else None,
     )
