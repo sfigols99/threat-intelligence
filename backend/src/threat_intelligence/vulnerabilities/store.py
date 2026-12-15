@@ -45,6 +45,10 @@ from threat_intelligence.vulnerabilities.models import (
 # Lower is preferred when sources disagree on a consolidated field. Only NVD exists today.
 SOURCE_PRIORITY: Mapping[str, int] = {"nvd": 0}
 SEARCH_CONFIG = "english"
+# Affected vendor/product names added to the search document, so that "apache http server"
+# finds vulnerabilities whose CPE applicability names apache:http_server. Bounded to keep
+# the document small for records that list hundreds of products.
+MAX_SEARCH_PRODUCTS = 50
 
 _CHILD_MODELS = (
     VulnerabilityCvssMetric,
@@ -249,7 +253,13 @@ def refresh_vulnerability(db: Session, vulnerability_id: uuid.UUID) -> None:
     display = select_display_metric(_attributed_metrics(db, vulnerability_id), SOURCE_PRIORITY)
     document = " ".join(
         part
-        for part in (vulnerability.canonical_id, vulnerability.cve_id, title, description)
+        for part in (
+            vulnerability.canonical_id,
+            vulnerability.cve_id,
+            title,
+            description,
+            _product_search_terms(db, vulnerability_id),
+        )
         if part
     )
     db.execute(
@@ -275,6 +285,35 @@ def refresh_vulnerability(db: Session, vulnerability_id: uuid.UUID) -> None:
         .execution_options(synchronize_session=False)
     )
     db.expire(vulnerability)
+
+
+def _product_search_terms(db: Session, vulnerability_id: uuid.UUID) -> str | None:
+    """Affected vendor and product names, with CPE underscores read as spaces.
+
+    Ordered and limited by the database, exactly like the backfill in migration 0003.
+    """
+    pairs = (
+        select(VulnerabilityAffectedProduct.vendor, VulnerabilityAffectedProduct.product)
+        .join(
+            VulnerabilitySourceRecord,
+            VulnerabilitySourceRecord.id == VulnerabilityAffectedProduct.source_record_id,
+        )
+        .where(
+            VulnerabilitySourceRecord.vulnerability_id == vulnerability_id,
+            VulnerabilityAffectedProduct.vulnerable.is_(True),
+            VulnerabilityAffectedProduct.vendor.is_not(None),
+            VulnerabilityAffectedProduct.product.is_not(None),
+        )
+        .distinct()
+        .order_by(VulnerabilityAffectedProduct.vendor, VulnerabilityAffectedProduct.product)
+        .limit(MAX_SEARCH_PRODUCTS)
+    )
+    terms = [
+        f"{vendor.replace('_', ' ')} {product.replace('_', ' ')}"
+        for vendor, product in db.execute(pairs)
+        if vendor is not None and product is not None
+    ]
+    return " ".join(terms) or None
 
 
 def _first(values: Any) -> Any:

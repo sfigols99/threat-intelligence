@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -63,6 +64,28 @@ class VulnerabilityFilters:
     modified_from: datetime | None = None
     modified_to: datetime | None = None
     include_rejected: bool = False
+    # Range of the representative CVSS base score; vulnerabilities without a score are
+    # excluded when either bound is set (an unknown score is not inside any range).
+    cvss_min: Decimal | None = None
+    cvss_max: Decimal | None = None
+    # Exact CPE vendor and/or product names (lowercase), matched against vulnerable
+    # applicability entries only.
+    vendor: str | None = None
+    product: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProductRef:
+    vendor: str
+    product: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProductPreview:
+    """A few affected vendor/product pairs for list views, with the distinct total."""
+
+    items: list[ProductRef]
+    total: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +93,7 @@ class VulnerabilityListing:
     items: list[Vulnerability]
     total: int
     sources: dict[uuid.UUID, list[str]]
+    products: dict[uuid.UUID, ProductPreview] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +144,42 @@ def _apply_filters(statement: Select[Any], filters: VulnerabilityFilters) -> Sel
         statement = statement.where(Vulnerability.last_modified_at <= filters.modified_to)
     if not filters.include_rejected:
         statement = statement.where(Vulnerability.is_rejected.is_(False))
+    if filters.cvss_min is not None:
+        statement = statement.where(Vulnerability.severity_score >= filters.cvss_min)
+    if filters.cvss_max is not None:
+        statement = statement.where(Vulnerability.severity_score <= filters.cvss_max)
+    if filters.vendor or filters.product:
+        statement = statement.where(_affects_product(filters.vendor, filters.product))
     return statement
+
+
+def vulnerable_products() -> Select[Any]:
+    """Applicability entries that state a product is vulnerable, joined to their vulnerability.
+
+    Entries with ``vulnerable = false`` describe the platform a product runs on, and negated
+    nodes describe exclusions; neither means the named product is affected.
+    """
+    return (
+        select(VulnerabilitySourceRecord.vulnerability_id)
+        .select_from(VulnerabilityAffectedProduct)
+        .join(
+            VulnerabilitySourceRecord,
+            VulnerabilitySourceRecord.id == VulnerabilityAffectedProduct.source_record_id,
+        )
+        .where(
+            VulnerabilityAffectedProduct.vulnerable.is_(True),
+            VulnerabilityAffectedProduct.node_negate.is_(False),
+        )
+    )
+
+
+def _affects_product(vendor: str | None, product: str | None) -> ColumnElement[bool]:
+    matches = vulnerable_products()
+    if vendor:
+        matches = matches.where(VulnerabilityAffectedProduct.vendor == vendor)
+    if product:
+        matches = matches.where(VulnerabilityAffectedProduct.product == product)
+    return Vulnerability.id.in_(matches)
 
 
 def list_vulnerabilities(
@@ -141,7 +200,53 @@ def list_vulnerabilities(
     items = list(
         db.scalars(filtered.order_by(*_ORDERING[sort], tie_breaker).offset(offset).limit(limit))
     )
-    return VulnerabilityListing(items=items, total=total, sources=_sources_for(db, items))
+    return VulnerabilityListing(
+        items=items,
+        total=total,
+        sources=_sources_for(db, items),
+        products=product_previews(db, [item.id for item in items]),
+    )
+
+
+PRODUCT_PREVIEW_SIZE = 3
+
+
+def product_previews(
+    db: Session, vulnerability_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, ProductPreview]:
+    """Up to three affected vendor/product pairs per vulnerability, in one query."""
+    if not vulnerability_ids:
+        return {}
+    pairs = (
+        vulnerable_products()
+        .add_columns(VulnerabilityAffectedProduct.vendor, VulnerabilityAffectedProduct.product)
+        .where(
+            VulnerabilitySourceRecord.vulnerability_id.in_(vulnerability_ids),
+            VulnerabilityAffectedProduct.vendor.is_not(None),
+            VulnerabilityAffectedProduct.product.is_not(None),
+        )
+        .distinct()
+        .subquery()
+    )
+    ranked = select(
+        pairs.c.vulnerability_id,
+        pairs.c.vendor,
+        pairs.c.product,
+        func.row_number()
+        .over(partition_by=pairs.c.vulnerability_id, order_by=(pairs.c.vendor, pairs.c.product))
+        .label("rank"),
+        func.count().over(partition_by=pairs.c.vulnerability_id).label("total"),
+    ).subquery()
+    rows = db.execute(
+        select(ranked.c.vulnerability_id, ranked.c.vendor, ranked.c.product, ranked.c.total)
+        .where(ranked.c.rank <= PRODUCT_PREVIEW_SIZE)
+        .order_by(ranked.c.vulnerability_id, ranked.c.rank)
+    ).all()
+    result: dict[uuid.UUID, ProductPreview] = {}
+    for vulnerability_id, vendor, product, total in rows:
+        preview = result.setdefault(vulnerability_id, ProductPreview(items=[], total=total))
+        preview.items.append(ProductRef(vendor=vendor, product=product))
+    return result
 
 
 def _sources_for(

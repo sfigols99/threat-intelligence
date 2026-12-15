@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from threat_intelligence.ingestion.models import IngestionRun
 from threat_intelligence.ingestion.status import Freshness, SourceStatus, SyncStatus
@@ -23,11 +23,13 @@ from threat_intelligence.vulnerabilities.models import (
     VulnerabilitySourceRecord,
     VulnerabilityWeakness,
 )
-from threat_intelligence.vulnerabilities.queries import VulnerabilitySort
+from threat_intelligence.vulnerabilities.queries import ProductPreview, VulnerabilitySort
 
 MAX_PAGE_SIZE = 100
 # Deep offsets are refused to keep queries bounded; narrow the filters instead.
 MAX_RESULT_WINDOW = 10_000
+# A CPE vendor or product component: no whitespace or control characters.
+CPE_COMPONENT_PATTERN = r"^[^\s\x00-\x1f\x7f]{1,255}$"
 
 
 class SeverityFilter(StrEnum):
@@ -61,9 +63,39 @@ class VulnerabilityListQuery(BaseModel):
     modified_from: AwareDatetime | None = None
     modified_to: AwareDatetime | None = None
     include_rejected: bool = False
+    cvss_min: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=10,
+        decimal_places=1,
+        description="Minimum CVSS base score of the representative assessment (inclusive).",
+    )
+    cvss_max: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=10,
+        decimal_places=1,
+        description="Maximum CVSS base score of the representative assessment (inclusive).",
+    )
+    vendor: str | None = Field(
+        default=None,
+        pattern=CPE_COMPONENT_PATTERN,
+        description="CPE vendor name (e.g. apache); vulnerable applicability entries only.",
+    )
+    product: str | None = Field(
+        default=None,
+        pattern=CPE_COMPONENT_PATTERN,
+        description="CPE product name (e.g. http_server); vulnerable applicability entries only.",
+    )
     sort: VulnerabilitySort = VulnerabilitySort.PUBLISHED_DESC
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=25, ge=1, le=MAX_PAGE_SIZE)
+
+    @field_validator("vendor", "product", mode="before")
+    @classmethod
+    def _normalize_cpe_component(cls, value: object) -> object:
+        # CPE names are lowercase; normalizing lets the exact-match index be used.
+        return value.strip().lower() if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _check_ranges(self) -> Self:
@@ -73,6 +105,12 @@ class VulnerabilityListQuery(BaseModel):
         ):
             if start is not None and end is not None and start > end:
                 raise ValueError(f"{name}_from must not be after {name}_to")
+        if (
+            self.cvss_min is not None
+            and self.cvss_max is not None
+            and self.cvss_min > self.cvss_max
+        ):
+            raise ValueError("cvss_min must not be greater than cvss_max")
         if self.page * self.page_size > MAX_RESULT_WINDOW:
             raise ValueError(f"page * page_size must not exceed {MAX_RESULT_WINDOW}")
         return self
@@ -93,6 +131,11 @@ class SeverityRead(BaseModel):
     source: str
 
 
+class ProductRefRead(BaseModel):
+    vendor: str
+    product: str
+
+
 class VulnerabilitySummary(BaseModel):
     canonical_id: str
     cve_id: str | None
@@ -103,11 +146,23 @@ class VulnerabilitySummary(BaseModel):
     rejected: bool
     severity: SeverityRead | None = Field(description="null when no source has a CVSS score.")
     sources: list[str]
+    products: list[ProductRefRead] = Field(
+        default_factory=list,
+        description="Up to three CPE vendor/product pairs stated as vulnerable.",
+    )
+    products_total: int = Field(
+        default=0, description="Distinct vulnerable vendor/product pairs (0 when none stated)."
+    )
     first_seen_at: datetime
     updated_at: datetime
 
     @classmethod
-    def build(cls, vulnerability: Vulnerability, sources: list[str]) -> Self:
+    def build(
+        cls,
+        vulnerability: Vulnerability,
+        sources: list[str],
+        products: ProductPreview | None = None,
+    ) -> Self:
         severity = None
         if (
             vulnerability.severity is not None
@@ -133,6 +188,11 @@ class VulnerabilitySummary(BaseModel):
             rejected=vulnerability.is_rejected,
             severity=severity,
             sources=sources,
+            products=[
+                ProductRefRead(vendor=ref.vendor, product=ref.product)
+                for ref in (products.items if products else [])
+            ],
+            products_total=products.total if products else 0,
             first_seen_at=vulnerability.first_seen_at,
             updated_at=vulnerability.updated_at,
         )

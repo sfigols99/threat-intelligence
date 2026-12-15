@@ -24,6 +24,7 @@ from threat_intelligence.vulnerabilities.queries import (
     VulnerabilityFilters,
     get_vulnerability_detail,
     list_vulnerabilities,
+    product_previews,
 )
 
 router = APIRouter(prefix="/vulnerabilities", tags=["vulnerabilities"])
@@ -47,6 +48,10 @@ def list_catalog(
             modified_from=query.modified_from,
             modified_to=query.modified_to,
             include_rejected=query.include_rejected,
+            cvss_min=query.cvss_min,
+            cvss_max=query.cvss_max,
+            vendor=query.vendor,
+            product=query.product,
         ),
         query.sort,
         offset=(query.page - 1) * query.page_size,
@@ -54,7 +59,9 @@ def list_catalog(
     )
     return VulnerabilityPage(
         items=[
-            VulnerabilitySummary.build(item, listing.sources.get(item.id, []))
+            VulnerabilitySummary.build(
+                item, listing.sources.get(item.id, []), listing.products.get(item.id)
+            )
             for item in listing.items
         ],
         page=query.page,
@@ -83,7 +90,9 @@ def get_vulnerability(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Vulnerability not found")
     sources = detail.record_sources
     summary = VulnerabilitySummary.build(
-        detail.vulnerability, list(dict.fromkeys(record.source for record in detail.source_records))
+        detail.vulnerability,
+        list(dict.fromkeys(record.source for record in detail.source_records)),
+        product_previews(db, [detail.vulnerability.id]).get(detail.vulnerability.id),
     )
     return VulnerabilityDetailRead(
         **summary.model_dump(),

@@ -43,3 +43,38 @@ def test_downgrade_and_upgrade_roundtrip(engine: Engine) -> None:
         "ingestion_runs",
         "ingestion_source_states",
     } <= set(inspect(engine).get_table_names())
+
+
+def test_search_backfill_matches_the_store(engine: Engine) -> None:
+    """Migration 0003 recomputes search documents exactly as the store builds them."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import text
+
+    from tests.ingestion_helpers import fixture_item, make_item
+    from threat_intelligence.db import create_session_factory
+    from threat_intelligence.ingestion.sources.nvd import normalize_item
+    from threat_intelligence.vulnerabilities.store import upsert_source_vulnerability
+
+    with create_session_factory(engine)() as db:
+        for item in (fixture_item("cve_full"), make_item("CVE-2099-4242")):
+            upsert_source_vulnerability(db, normalize_item(item), datetime(2099, 1, 1, tzinfo=UTC))
+        db.commit()
+
+    def vectors() -> dict[str, str]:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                text("SELECT canonical_id, search_vector::text FROM vulnerabilities")
+            )
+            return {str(row[0]): str(row[1]) for row in rows}
+
+    stored = vectors()
+    assert "widget" in stored["CVE-2099-0001"]
+    # The platform-only (vulnerable = false) product is not a search term.
+    assert "example_os" not in stored["CVE-2099-0001"].replace(" ", "_")
+    try:
+        migrate("0002", downgrade=True)
+        assert vectors() != stored
+    finally:
+        migrate("head")
+    assert vectors() == stored
