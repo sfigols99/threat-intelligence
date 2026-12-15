@@ -51,6 +51,8 @@ APPLICATION_TABLES = (
     "vulnerability_affected_products",
     "ingestion_runs",
     "ingestion_source_states",
+    "kev_entries",
+    "epss_scores",
 )
 
 

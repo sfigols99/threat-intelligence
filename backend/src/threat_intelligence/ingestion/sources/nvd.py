@@ -35,6 +35,7 @@ from threat_intelligence.ingestion.http import (
     MinIntervalRateLimiter,
     RetryPolicy,
 )
+from threat_intelligence.ingestion.sanitize import clean_text, strip_nul, valid_url
 from threat_intelligence.vulnerabilities.domain import (
     CVE_ID_PATTERN,
     CWE_ID_PATTERN,
@@ -71,7 +72,6 @@ MAX_ITEMS_PER_PAGE = 2000
 
 MAX_TEXT_LENGTH = 100_000
 MAX_AFFECTED_PRODUCTS = 100_000
-MAX_URL_LENGTH = 2048
 MAX_TAG_LENGTH = 64
 
 _METRIC_VERSIONS: Mapping[str, CvssVersion] = {
@@ -242,7 +242,7 @@ def normalize_item(item: object) -> SourceVulnerability:
     affected = _affected_products(cve.configurations)
     if len(affected) > MAX_AFFECTED_PRODUCTS:
         raise RecordValidationError(record_id, "too many affected product entries")
-    status = _clean_text(cve.vuln_status)
+    status = clean_text(cve.vuln_status)
     try:
         return SourceVulnerability(
             source=SOURCE_NAME,
@@ -251,14 +251,14 @@ def normalize_item(item: object) -> SourceVulnerability:
             cve_id=cve.id,
             source_url=DETAIL_URL.format(cve_id=cve.id),
             source_status=status,
-            assigner=_clean_text(cve.source_identifier),
+            assigner=clean_text(cve.source_identifier),
             # NVD records have no title; it stays unknown rather than being invented.
             title=None,
             description=_english(cve.descriptions),
             published_at=cve.published,
             last_modified_at=cve.last_modified,
             is_rejected=status is not None and status.lower() == "rejected",
-            raw=_strip_nul(raw),
+            raw=strip_nul(raw),
             cvss_metrics=_cvss_metrics(cve.metrics),
             weaknesses=_weaknesses(cve.weaknesses),
             references=_references(cve.references),
@@ -273,29 +273,10 @@ def _safe_record_id(value: object) -> str | None:
     return value if isinstance(value, str) and CVE_ID_PATTERN.fullmatch(value) else None
 
 
-def _clean_text(value: str | None) -> str | None:
-    """Remove NUL and other control characters (except tab/newlines); empty means unknown."""
-    if value is None:
-        return None
-    cleaned = "".join(ch for ch in value if ch in "\t\n\r" or ord(ch) >= 32).strip()
-    return cleaned or None
-
-
-def _strip_nul(value: Any) -> Any:
-    """PostgreSQL cannot store U+0000 in text or JSONB; drop it from the stored payload."""
-    if isinstance(value, str):
-        return value.replace("\x00", "")
-    if isinstance(value, list):
-        return [_strip_nul(item) for item in value]
-    if isinstance(value, dict):
-        return {_strip_nul(key): _strip_nul(item) for key, item in value.items()}
-    return value
-
-
 def _english(values: Sequence[_LangString]) -> str | None:
     for item in values:
         if item.lang.lower() == "en":
-            return _clean_text(item.value)
+            return clean_text(item.value)
     return None
 
 
@@ -336,7 +317,7 @@ def _cvss_metrics(metrics: _Metrics) -> tuple[CvssMetric, ...]:
                 vector=data.vector_string,
                 base_score=base_score,
                 base_severity=_SEVERITIES.get(severity_text.upper()) if severity_text else None,
-                assessor=_clean_text(item.source),
+                assessor=clean_text(item.source),
                 assessor_type=_assessor_type(item.type),
                 exploitability_score=_score(item.exploitability_score),
                 impact_score=_score(item.impact_score),
@@ -352,7 +333,7 @@ def _weaknesses(weaknesses: Sequence[_Weakness]) -> tuple[Weakness, ...]:
     result: list[Weakness] = []
     seen: set[tuple[str, str | None, AssessorType | None]] = set()
     for weakness in weaknesses:
-        assessor = _clean_text(weakness.source)
+        assessor = clean_text(weakness.source)
         assessor_type = _assessor_type(weakness.type)
         for description in weakness.description:
             value = description.value.strip()
@@ -365,28 +346,19 @@ def _weaknesses(weaknesses: Sequence[_Weakness]) -> tuple[Weakness, ...]:
     return tuple(result)
 
 
-def _valid_url(url: str) -> bool:
-    lowered = url.lower()
-    return (
-        len(url) <= MAX_URL_LENGTH
-        and lowered.startswith(("https://", "http://"))
-        and not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url)
-    )
-
-
 def _references(references: Sequence[_Reference]) -> tuple[Reference, ...]:
     result: list[Reference] = []
     seen: set[tuple[str, str | None]] = set()
     for reference in references:
         url = reference.url.strip()
-        if not _valid_url(url):
+        if not valid_url(url):
             # Kept in the raw payload, but never exposed as a link (e.g. javascript: URLs).
             logger.debug("skipping reference with unsupported URL")
             continue
-        assessor = _clean_text(reference.source)
+        assessor = clean_text(reference.source)
         tags = tuple(
             tag
-            for tag in (_clean_text(tag) for tag in reference.tags)
+            for tag in (clean_text(tag) for tag in reference.tags)
             if tag and len(tag) <= MAX_TAG_LENGTH
         )
         if (url, assessor) not in seen:

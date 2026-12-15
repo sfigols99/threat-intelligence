@@ -59,7 +59,7 @@ def _sync(settings: Settings, source: str, inline: bool) -> int:
     if not definition.is_enabled(settings):
         sys.stderr.write(
             f"Source {source!r} is disabled. Enable it in the configuration "
-            f"(for NVD: TI_NVD_ENABLED=true) and restart the services.\n"
+            f"({definition.enable_variable}=true) and restart the services.\n"
         )
         return EXIT_USAGE
     if not inline:

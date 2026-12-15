@@ -7,6 +7,7 @@ from sqlalchemy import Engine, inspect
 from tests.helpers import migrate
 from threat_intelligence.accounts import models  # noqa: F401  (registers tables)
 from threat_intelligence.db import Base
+from threat_intelligence.exploitation import models as _exploitation_models  # noqa: F401
 from threat_intelligence.ingestion import models as _ingestion_models  # noqa: F401
 from threat_intelligence.system.migrations import current_heads, expected_heads
 from threat_intelligence.vulnerabilities import models as _vulnerability_models  # noqa: F401
@@ -42,6 +43,8 @@ def test_downgrade_and_upgrade_roundtrip(engine: Engine) -> None:
         "vulnerability_affected_products",
         "ingestion_runs",
         "ingestion_source_states",
+        "kev_entries",
+        "epss_scores",
     } <= set(inspect(engine).get_table_names())
 
 

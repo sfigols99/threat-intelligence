@@ -14,6 +14,12 @@ from typing import Any
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
+from threat_intelligence.exploitation.domain import EpssRecord, KevRecord
+from threat_intelligence.exploitation.store import (
+    mark_kev_removals,
+    upsert_epss_scores,
+    upsert_kev_entry,
+)
 from threat_intelligence.ingestion.connector import RecordFailure, SourcePage
 from threat_intelligence.vulnerabilities.domain import SourceVulnerability
 from threat_intelligence.vulnerabilities.store import (
@@ -97,6 +103,61 @@ def store_vulnerability_page(
         fetched_at,
         source=page.records[0].source if page.records else "unknown",
     )
+
+
+def store_kev_page(db: Session, page: SourcePage[KevRecord], fetched_at: datetime) -> StoreResult:
+    """Page store of the CISA KEV catalog: upsert every entry, then apply removals.
+
+    Removals are applied only for a complete snapshot. Entries that failed validation
+    count as listed, so a malformed entry is never mistaken for a removal.
+    """
+    result = store_each(
+        db,
+        page.records,
+        upsert_kev_entry,
+        lambda record: record.cve_id,
+        fetched_at,
+        source="cisa_kev",
+    )
+    if page.complete_snapshot:
+        listed = {record.cve_id for record in page.records}
+        listed.update(
+            failure.record_id
+            for failure in (*page.failures, *result.failures)
+            if failure.record_id is not None
+        )
+        result.updated += mark_kev_removals(db, listed, fetched_at)
+    return result
+
+
+def store_epss_page(db: Session, page: SourcePage[EpssRecord], fetched_at: datetime) -> StoreResult:
+    """Page store of EPSS scores: one bulk upsert per page.
+
+    If the database rejects the batch for its content, the page is retried record by
+    record so that only the offending records are skipped.
+    """
+    try:
+        with db.begin_nested():
+            created, updated = upsert_epss_scores(db, page.records, fetched_at)
+    except PERMANENT_RECORD_ERRORS:
+        return store_each(
+            db,
+            page.records,
+            _upsert_one_epss,
+            lambda record: record.cve_id,
+            fetched_at,
+            source="epss",
+        )
+    return StoreResult(
+        created=created, updated=updated, unchanged=len(page.records) - created - updated
+    )
+
+
+def _upsert_one_epss(db: Session, record: EpssRecord, fetched_at: datetime) -> UpsertOutcome:
+    created, updated = upsert_epss_scores(db, [record], fetched_at)
+    if created:
+        return UpsertOutcome.CREATED
+    return UpsertOutcome.UPDATED if updated else UpsertOutcome.UNCHANGED
 
 
 def db_error_fields(exc: Exception) -> dict[str, Any]:

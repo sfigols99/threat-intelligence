@@ -99,8 +99,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      # CI never contacts intelligence sources; overrides the value in .env.example.
+      # CI never contacts intelligence sources; overrides the values in .env.example.
       TI_NVD_ENABLED: "false"
+      TI_KEV_ENABLED: "false"
+      TI_EPSS_ENABLED: "false"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

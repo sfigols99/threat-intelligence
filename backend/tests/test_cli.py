@@ -79,6 +79,15 @@ def test_cli_refuses_disabled_source(capsys: pytest.CaptureFixture[str], db: Ses
     assert _runs(db) == []
 
 
+def test_cli_names_the_setting_that_enables_a_source(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code = cli.main(["sync", "cisa_kev", "--inline"], settings=make_settings(kev_enabled=False))
+
+    assert code == cli.EXIT_USAGE
+    assert "TI_KEV_ENABLED=true" in capsys.readouterr().err
+
+
 def test_cli_rejects_unknown_source() -> None:
     with pytest.raises(SystemExit) as error:
         cli.main(["sync", "../../etc"], settings=make_settings())
@@ -89,7 +98,9 @@ def test_cli_rejects_unknown_source() -> None:
 def test_cli_reports_source_status(capsys: pytest.CaptureFixture[str], db: Session) -> None:
     code = cli.main(["sources"], settings=make_settings())
 
-    (status,) = json.loads(capsys.readouterr().out)
+    statuses = json.loads(capsys.readouterr().out)
+    (status,) = [item for item in statuses if item["source"] == "nvd"]
+    assert {item["source"] for item in statuses} >= {"nvd", "cisa_kev", "epss"}
     assert code == cli.EXIT_OK
     assert (status["source"], status["status"], status["freshness"]) == (
         "nvd",

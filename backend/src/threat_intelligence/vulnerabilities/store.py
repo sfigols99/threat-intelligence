@@ -42,8 +42,9 @@ from threat_intelligence.vulnerabilities.models import (
     VulnerabilityWeakness,
 )
 
-# Lower is preferred when sources disagree on a consolidated field. Only NVD exists today.
-SOURCE_PRIORITY: Mapping[str, int] = {"nvd": 0}
+# Lower is preferred when sources disagree on a consolidated field: NVD's description and
+# status win over the CISA KEV projection, whose title fills the gap NVD leaves.
+SOURCE_PRIORITY: Mapping[str, int] = {"nvd": 0, "cisa_kev": 1}
 SEARCH_CONFIG = "english"
 # Affected vendor/product names added to the search document, so that "apache http server"
 # finds vulnerabilities whose CPE applicability names apache:http_server. Bounded to keep
@@ -124,6 +125,32 @@ def upsert_source_vulnerability(
     if previous_vulnerability_id != vulnerability_id:
         refresh_vulnerability(db, previous_vulnerability_id)
     return UpsertOutcome.UPDATED
+
+
+def delete_source_record(db: Session, source: str, source_record_id: str) -> bool:
+    """Remove one source's record and recompute (or remove) its canonical vulnerability."""
+    row = db.scalar(
+        select(VulnerabilitySourceRecord)
+        .where(
+            VulnerabilitySourceRecord.source == source,
+            VulnerabilitySourceRecord.source_record_id == source_record_id,
+        )
+        .with_for_update()
+    )
+    if row is None:
+        return False
+    vulnerability_id = row.vulnerability_id
+    _lock_vulnerability(db, vulnerability_id)
+    db.delete(row)
+    db.flush()
+    refresh_vulnerability(db, vulnerability_id)
+    return True
+
+
+def _lock_vulnerability(db: Session, vulnerability_id: uuid.UUID) -> None:
+    db.execute(
+        select(Vulnerability.id).where(Vulnerability.id == vulnerability_id).with_for_update()
+    )
 
 
 def _lock_or_create_vulnerability(db: Session, record: SourceVulnerability) -> uuid.UUID:
