@@ -3,8 +3,10 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import StrEnum
+from typing import Any
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from threat_intelligence.config import Settings
@@ -12,36 +14,83 @@ from threat_intelligence.ingestion.connector import SourceConnector
 from threat_intelligence.ingestion.engine import SyncOptions, SyncResult, synchronize_source
 from threat_intelligence.ingestion.models import RunTrigger
 from threat_intelligence.ingestion.sources import nvd
+from threat_intelligence.ingestion.storage import PageStore, store_vulnerability_page
+from threat_intelligence.vulnerabilities.models import VulnerabilitySourceRecord
 
 # A scheduled run is skipped while the data is younger than this share of the interval,
 # so that scheduler restarts do not cause extra requests to the source.
 NOT_DUE_FRACTION = 0.9
 
 
+class SourceKind(StrEnum):
+    # Contributes vulnerability records to the catalog.
+    VULNERABILITIES = "vulnerabilities"
+    # Adds evidence to catalog records (exploitation, prediction scores).
+    ENRICHMENT = "enrichment"
+    # Publishes news, advisories and announcements for the intelligence feed.
+    FEED = "feed"
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorContext:
+    """What a connector may use when it is created for one run."""
+
+    settings: Settings
+    session_factory: sessionmaker[Session]
+
+
 @dataclass(frozen=True, slots=True)
 class SourceDefinition:
     name: str
     display_name: str
+    kind: SourceKind
+    description: str
     attribution: str
     terms_url: str
     is_enabled: Callable[[Settings], bool]
     sync_interval: Callable[[Settings], timedelta]
     initial_window: Callable[[Settings], timedelta]
-    create_connector: Callable[[Settings], SourceConnector]
+    create_connector: Callable[[ConnectorContext], SourceConnector[Any]]
+    store_page: PageStore[Any]
+    count_records: Callable[[Session], int]
 
 
-SOURCES: Mapping[str, SourceDefinition] = {
-    nvd.SOURCE_NAME: SourceDefinition(
-        name=nvd.SOURCE_NAME,
-        display_name=nvd.DISPLAY_NAME,
-        attribution=nvd.ATTRIBUTION,
-        terms_url=nvd.TERMS_URL,
-        is_enabled=lambda settings: settings.nvd_enabled,
-        sync_interval=lambda settings: timedelta(minutes=settings.nvd_sync_interval_minutes),
-        initial_window=lambda settings: timedelta(days=settings.nvd_initial_sync_days),
-        create_connector=lambda settings: nvd.create_nvd_connector(settings),
-    ),
-}
+def _count_source_records(source: str) -> Callable[[Session], int]:
+    def count(db: Session) -> int:
+        return (
+            db.scalar(
+                select(func.count())
+                .select_from(VulnerabilitySourceRecord)
+                .where(VulnerabilitySourceRecord.source == source)
+            )
+            or 0
+        )
+
+    return count
+
+
+def _definitions() -> dict[str, SourceDefinition]:
+    definitions = [
+        SourceDefinition(
+            name=nvd.SOURCE_NAME,
+            display_name=nvd.DISPLAY_NAME,
+            kind=SourceKind.VULNERABILITIES,
+            description="CVE records with descriptions, CVSS assessments, CWE, CPE "
+            "applicability and references.",
+            attribution=nvd.ATTRIBUTION,
+            terms_url=nvd.TERMS_URL,
+            is_enabled=lambda settings: settings.nvd_enabled,
+            sync_interval=lambda settings: timedelta(minutes=settings.nvd_sync_interval_minutes),
+            initial_window=lambda settings: timedelta(days=settings.nvd_initial_sync_days),
+            create_connector=lambda context: nvd.create_nvd_connector(context.settings),
+            store_page=store_vulnerability_page,
+            count_records=_count_source_records(nvd.SOURCE_NAME),
+        ),
+    ]
+    return {definition.name: definition for definition in definitions}
+
+
+SOURCES: Mapping[str, SourceDefinition] = _definitions()
 
 
 class UnknownSourceError(ValueError):
@@ -72,18 +121,20 @@ def run_source_sync(
     trigger: RunTrigger,
     task_id: str | None = None,
     interrupt_on: tuple[type[BaseException], ...] = (),
-    connector_factory: Callable[[Settings], SourceConnector] | None = None,
+    connector_factory: Callable[[ConnectorContext], SourceConnector[Any]] | None = None,
 ) -> SyncResult:
     """Run one synchronization of an enabled source (scheduled, manual or continuation)."""
     definition = get_source(source)
     if not definition.is_enabled(settings):
         raise SourceDisabledError(f"source {source!r} is disabled")
-    connector = (connector_factory or definition.create_connector)(settings)
+    context = ConnectorContext(settings=settings, session_factory=session_factory)
+    connector = (connector_factory or definition.create_connector)(context)
     try:
         return synchronize_source(
             engine=engine,
             session_factory=session_factory,
             connector=connector,
+            store=definition.store_page,
             options=SyncOptions(
                 trigger=trigger,
                 initial_window=definition.initial_window(settings),

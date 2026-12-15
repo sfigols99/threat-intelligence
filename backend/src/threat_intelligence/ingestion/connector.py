@@ -1,15 +1,21 @@
 """The contract between the synchronization engine and source connectors.
 
 A connector fetches one page of records modified within a time window and returns them
-normalized to source-agnostic domain types. The engine owns everything else: locking,
-run tracking, checkpoints, persistence and scheduling.
+normalized to domain types. The engine owns everything else: locking, run tracking,
+checkpoints, persistence (through the source's page store) and scheduling.
+
+Two kinds of source fit this contract:
+
+* Incremental sources (NVD) return the records modified inside the window.
+* Snapshot sources (CISA KEV, FIRST EPSS) ignore the window and return pages of their
+  complete current dataset. The engine's window bookkeeping still provides checkpoints
+  (the position inside the snapshot) and the cursor (when the last complete snapshot
+  was read), which drive freshness and scheduling exactly as for incremental sources.
 """
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
-
-from threat_intelligence.vulnerabilities.domain import SourceVulnerability
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,17 +41,20 @@ class RecordFailure:
 
 
 @dataclass(frozen=True, slots=True)
-class SourcePage:
-    records: tuple[SourceVulnerability, ...]
+class SourcePage[R]:
+    records: tuple[R, ...]
     failures: tuple[RecordFailure, ...] = ()
     # Index of the next page within the window, or None when the window is exhausted.
     next_start_index: int | None = None
     total_results: int = 0
     # How many raw items the page contained (records + failures).
     item_count: int = 0
+    # The page holds a snapshot source's complete current dataset in one page, so records
+    # missing from it are no longer listed by the source.
+    complete_snapshot: bool = False
 
 
-class SourceConnector(Protocol):
+class SourceConnector[R](Protocol):
     name: str
     display_name: str
     attribution: str
@@ -57,7 +66,7 @@ class SourceConnector(Protocol):
     # unchanged records are detected by content hash.
     window_overlap: timedelta
 
-    def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage:
+    def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage[R]:
         """Fetch one page. Raises :class:`SourceError` subclasses on failure."""
         ...
 

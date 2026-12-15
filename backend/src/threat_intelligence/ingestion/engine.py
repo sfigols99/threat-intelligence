@@ -19,7 +19,8 @@ Records are upserted idempotently (see ``vulnerabilities.store``), so re-reading
 after an interruption, or overlapping windows, never duplicates data. A failed run
 leaves previously collected data untouched.
 
-Only permanent data errors skip a single record (see :data:`PERMANENT_RECORD_ERRORS`).
+Each source's page store (see ``ingestion.storage``) writes a page's records. Only
+permanent data errors skip a single record (see ``storage.PERMANENT_RECORD_ERRORS``).
 Any other database error is treated as transient: the whole page is rolled back, the
 last committed checkpoint is kept and the run fails as retryable, so no record can be
 lost behind an advanced cursor.
@@ -30,7 +31,6 @@ import hashlib
 import logging
 import time
 import uuid
-from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -38,7 +38,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, text, update
-from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from threat_intelligence.ingestion.connector import (
@@ -54,10 +54,10 @@ from threat_intelligence.ingestion.models import (
     RunStatus,
     RunTrigger,
 )
-from threat_intelligence.vulnerabilities.store import (
-    CanonicalConflictError,
-    UpsertOutcome,
-    upsert_source_vulnerability,
+from threat_intelligence.ingestion.storage import (
+    PageStore,
+    db_error_fields,
+    store_vulnerability_page,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,16 +68,6 @@ MAX_ERROR_MESSAGE_LENGTH = 500
 INTERRUPTED_MESSAGE = "The worker stopped before the run finished; the next run resumes it."
 STORAGE_ERROR_MESSAGE = (
     "A database error interrupted the run; the next run resumes from the last stored page."
-)
-
-# Errors caused by the record itself, which would recur on every attempt: constraint
-# violations (IntegrityError), values the database rejects (DataError) and identifier
-# collisions. Only these skip a record. Concurrent writers cannot cause them: each source
-# is written under its own lock and canonical rows are created with ON CONFLICT DO NOTHING.
-PERMANENT_RECORD_ERRORS: tuple[type[Exception], ...] = (
-    IntegrityError,
-    DataError,
-    CanonicalConflictError,
 )
 
 
@@ -211,21 +201,24 @@ class SyncOptions:
     interrupt_on: tuple[type[BaseException], ...] = ()
 
 
-def synchronize_source(
+def synchronize_source[R](
     *,
     engine: Engine,
     session_factory: sessionmaker[Session],
-    connector: SourceConnector,
+    connector: SourceConnector[R],
     options: SyncOptions,
+    store: PageStore[R] | None = None,
     clock: Callable[[], datetime] = utcnow,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> SyncResult:
+    """Run one synchronization. ``store`` defaults to the vulnerability record store."""
     source = connector.name
+    page_store: PageStore[Any] = store if store is not None else store_vulnerability_page
     with source_lock(engine, source) as acquired:
         if not acquired:
             logger.info("synchronization already in progress", extra={"source": source})
             return SyncResult(source=source, status=SKIPPED, skipped_reason="already_running")
-        run = _Run(session_factory, connector, options, clock, monotonic)
+        run = _Run(session_factory, connector, page_store, options, clock, monotonic)
         return run.execute()
 
 
@@ -233,13 +226,15 @@ class _Run:
     def __init__(
         self,
         session_factory: sessionmaker[Session],
-        connector: SourceConnector,
+        connector: SourceConnector[Any],
+        store: PageStore[Any],
         options: SyncOptions,
         clock: Callable[[], datetime],
         monotonic: Callable[[], float],
     ) -> None:
         self.session_factory = session_factory
         self.connector = connector
+        self.store = store
         self.source = connector.name
         self.options = options
         self.clock = clock
@@ -278,7 +273,7 @@ class _Run:
             error_code, error_message = "storage_unavailable", STORAGE_ERROR_MESSAGE
             logger.warning(
                 "storage failed during synchronization",
-                extra={"source": self.source, "run_id": str(self.run_id), **_db_error_fields(exc)},
+                extra={"source": self.source, "run_id": str(self.run_id), **db_error_fields(exc)},
             )
         except Exception:
             status = RunStatus.FAILED
@@ -396,30 +391,13 @@ class _Run:
             db.commit()
             return window, 0
 
-    def _store_page(self, window: SyncWindow, page: SourcePage) -> None:
+    def _store_page(self, window: SyncWindow, page: SourcePage[Any]) -> None:
         fetched_at = self.clock()
-        outcomes: Counter[UpsertOutcome] = Counter()
-        failures = list(page.failures)
         with self.session_factory() as db:
-            for record in page.records:
-                try:
-                    with db.begin_nested():
-                        outcomes[upsert_source_vulnerability(db, record, fetched_at)] += 1
-                except PERMANENT_RECORD_ERRORS as exc:
-                    # Any other error propagates: the page and its checkpoint roll back.
-                    failures.append(
-                        RecordFailure(
-                            record.source_record_id, f"storage error: {type(exc).__name__}"
-                        )
-                    )
-                    logger.warning(
-                        "could not store record",
-                        extra={
-                            "source": self.source,
-                            "record_id": record.source_record_id,
-                            **_db_error_fields(exc),
-                        },
-                    )
+            # Any error other than a permanent per-record one propagates: the page and its
+            # checkpoint roll back together.
+            stored = self.store(db, page, fetched_at)
+            failures = [*page.failures, *stored.failures]
             # Stage this page's counts on the persisted totals: they become the run's totals
             # only if this transaction commits.
             run = db.get_one(IngestionRun, self.run_id, with_for_update=True)
@@ -427,9 +405,9 @@ class _Run:
             for failure in failures:
                 staged.record_failure(failure)
             staged.pages += 1
-            staged.created += outcomes[UpsertOutcome.CREATED]
-            staged.updated += outcomes[UpsertOutcome.UPDATED]
-            staged.unchanged += outcomes[UpsertOutcome.UNCHANGED] + outcomes[UpsertOutcome.STALE]
+            staged.created += stored.created
+            staged.updated += stored.updated
+            staged.unchanged += stored.unchanged
 
             state = db.get_one(IngestionSourceState, self.source, with_for_update=True)
             if page.next_start_index is None:
@@ -526,16 +504,6 @@ def _copy_counters(run: IngestionRun, counters: RunCounters) -> None:
     run.records_unchanged = counters.unchanged
     run.records_failed = counters.failed
     run.failure_samples = list(counters.failure_samples) or None
-
-
-def _db_error_fields(exc: Exception) -> dict[str, str | None]:
-    """Error class and SQLSTATE only: messages can contain statement parameters (record data)."""
-    original = getattr(exc, "orig", None)
-    return {
-        "error_type": type(exc).__name__,
-        "driver_error_type": type(original).__name__ if original is not None else None,
-        "sqlstate": getattr(original, "sqlstate", None),
-    }
 
 
 def _parse_checkpoint(checkpoint: dict[str, Any] | None) -> tuple[SyncWindow, int] | None:

@@ -491,7 +491,7 @@ class NvdConnector:
     def close(self) -> None:
         self._client.close()
 
-    def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage:
+    def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage[SourceVulnerability]:
         """Fetch one page, retrying a page that ends the results early.
 
         An empty page before ``totalResults`` is reached is retried at the same position
@@ -540,7 +540,7 @@ class NvdConnector:
                     extra={"results_per_page": self.results_per_page},
                 )
 
-    def _parse_page(self, payload: Any, start_index: int) -> SourcePage:
+    def _parse_page(self, payload: Any, start_index: int) -> SourcePage[SourceVulnerability]:
         try:
             page = _Page.model_validate(payload)
         except ValidationError:
