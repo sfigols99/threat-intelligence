@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { sourceLabel } from "@/components/intel/sources";
 import type { SourceStatus } from "@/lib/api-types";
 import { formatRelative } from "@/lib/format";
@@ -53,9 +55,13 @@ export function SourceHealthList({ sources, now }: { sources: SourceStatus[]; no
     <ul className="divide-y">
       {shown.map((source) => (
         <li key={source.source} className="flex items-center justify-between gap-3 py-2 text-sm">
-          <span className="min-w-0 truncate" title={source.display_name}>
+          <Link
+            href={`/sources/${source.source}`}
+            className="min-w-0 truncate hover:underline"
+            title={source.display_name}
+          >
             {sourceLabel(source.source)}
-          </span>
+          </Link>
           <span className="flex items-center gap-3">
             <span className="hidden text-xs text-muted-foreground sm:inline">
               {source.last_success_at

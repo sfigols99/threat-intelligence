@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   BinocularsIcon,
   LayoutDashboardIcon,
   NewspaperIcon,
@@ -16,6 +17,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/vulnerabilities", label: "Vulnerabilities", icon: ShieldAlertIcon },
   { href: "/feed", label: "Intelligence Feed", icon: NewspaperIcon },
   { href: "/watchlist", label: "Technology Watchlist", icon: BinocularsIcon },
+  { href: "/sources", label: "Intelligence Sources", icon: ActivityIcon },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 

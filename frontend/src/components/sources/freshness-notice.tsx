@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { Notice } from "@/components/states/notice";
 import type { SourceStatus } from "@/lib/api-types";
 import { formatRelative } from "@/lib/format";
@@ -19,8 +21,10 @@ export function FreshnessNotice({
   if (sources.length > 0 && enabled.length === 0) {
     return (
       <Notice tone="warning" title="No intelligence source is enabled">
-        {subject} will stay empty until a source is enabled in the configuration. See Intelligence
-        Sources for details.
+        {subject} will stay empty until a source is enabled in the configuration.{" "}
+        <Link href="/sources" className="text-primary underline-offset-4 hover:underline">
+          See Intelligence Sources
+        </Link>
       </Notice>
     );
   }
@@ -42,7 +46,10 @@ export function FreshnessNotice({
   }
   return (
     <Notice tone="warning" title={`${subject} may be incomplete`}>
-      <span className="first-letter:uppercase">{problems.join("; ")}.</span>
+      <span className="first-letter:uppercase">{problems.join("; ")}.</span>{" "}
+      <Link href="/sources" className="text-primary underline-offset-4 hover:underline">
+        Check source status
+      </Link>
     </Notice>
   );
 }
