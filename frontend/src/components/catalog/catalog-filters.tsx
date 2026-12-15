@@ -1,6 +1,6 @@
 "use client";
 
-import { SearchIcon, SlidersHorizontalIcon } from "lucide-react";
+import { BinocularsIcon, SearchIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 
@@ -167,7 +167,7 @@ export function CatalogFilters({
       </div>
 
       <fieldset className="flex flex-wrap items-center gap-1.5">
-        <legend className="sr-only">Severity</legend>
+        <legend className="sr-only">Severity and watchlist</legend>
         <span aria-hidden="true" className="mr-1 text-xs text-muted-foreground">
           Severity
         </span>
@@ -194,6 +194,24 @@ export function CatalogFilters({
             {SEVERITY_LABELS[value]}
           </label>
         ))}
+        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+        <label
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors select-none hover:bg-accent",
+            "has-[:checked]:border-primary/60 has-[:checked]:bg-primary/10 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring",
+          )}
+        >
+          <input
+            type="checkbox"
+            name="watchlist"
+            value="true"
+            defaultChecked={params.watchlist}
+            onChange={submitNow}
+            className="sr-only"
+          />
+          <BinocularsIcon aria-hidden="true" className="size-3" />
+          Matches my watchlist
+        </label>
       </fieldset>
 
       <details

@@ -27,6 +27,7 @@ describe("parseCatalogParams", () => {
       product: undefined,
       kev: undefined,
       epss_min: undefined,
+      watchlist: false,
       sort: "-published_at",
       page: 1,
       page_size: 25,
@@ -82,6 +83,16 @@ describe("exploitation filters", () => {
       "Listed in CISA KEV (exploited)",
       "EPSS ≥ 10%",
     ]);
+  });
+});
+
+describe("watchlist filter", () => {
+  it("is a boolean in the URL and the API query", () => {
+    const params = parseCatalogParams({ watchlist: "true", q: "x" });
+    expect(toApiQuery(params, NOW)).toMatchObject({ watchlist: true });
+    expect(catalogHref(params)).toBe("/vulnerabilities?q=x&watchlist=true");
+    expect(activeFilters(params).map((chip) => chip.label)).toContain("Matches my watchlist");
+    expect(parseCatalogParams({ watchlist: "yes" }).watchlist).toBe(false);
   });
 });
 

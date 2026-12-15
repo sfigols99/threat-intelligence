@@ -36,6 +36,7 @@ export const SAMPLE: VulnerabilitySummary = {
   products_total: 4,
   kev: null,
   epss: null,
+  watchlist_match: false,
   first_seen_at: "2026-12-14T09:00:00Z",
   updated_at: "2026-12-15T09:00:00Z",
 };

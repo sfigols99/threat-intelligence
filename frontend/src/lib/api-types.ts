@@ -84,6 +84,8 @@ export type VulnerabilitySummary = {
   products_total: number;
   kev: KevSummary | null;
   epss: EpssSummary | null;
+  /** Matches at least one of the signed-in user's watchlist entries. */
+  watchlist_match: boolean;
   first_seen_at: string;
   updated_at: string;
 };
@@ -160,6 +162,7 @@ export type VulnerabilityDetail = VulnerabilitySummary & {
   source_records: SourceRecord[];
   kev_entry: KevDetail | null;
   epss_score: EpssDetail | null;
+  watchlist_matches: WatchlistMatch[];
 };
 
 // --- Intelligence sources (backend: ingestion/status.py) --------------------------------
@@ -219,3 +222,35 @@ export type SourceStatus = {
 };
 
 export type SourceDetail = SourceStatus & { recent_runs: IngestionRun[] };
+
+// --- Technology watchlist (backend: api/watchlist_schemas.py) ----------------------------
+
+export type WatchKind = "vendor" | "product" | "ecosystem" | "keyword";
+/** identifier: exact CPE name match; text: potential match in descriptions. */
+export type MatchType = "identifier" | "text";
+
+export type WatchTarget = {
+  kind: WatchKind;
+  vendor: string | null;
+  product: string | null;
+  ecosystem: string | null;
+  keyword: string | null;
+};
+
+export type WatchlistEntry = WatchTarget & {
+  id: string;
+  match_type: MatchType;
+  created_at: string;
+  matching_vulnerabilities: number;
+  new_last_7_days: number;
+};
+
+export type Watchlist = { entries: WatchlistEntry[]; limit: number };
+
+export type Technology = WatchTarget & { vulnerability_count: number };
+
+export type WatchlistMatch = WatchTarget & {
+  entry_id: string;
+  match_type: MatchType;
+  evidence: string;
+};

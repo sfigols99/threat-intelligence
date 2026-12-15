@@ -1,4 +1,10 @@
-import { LayoutDashboardIcon, SettingsIcon, ShieldAlertIcon, type LucideIcon } from "lucide-react";
+import {
+  BinocularsIcon,
+  LayoutDashboardIcon,
+  SettingsIcon,
+  ShieldAlertIcon,
+  type LucideIcon,
+} from "lucide-react";
 
 export type NavItem = { href: string; label: string; icon: LucideIcon };
 
@@ -7,6 +13,7 @@ export type NavItem = { href: string; label: string; icon: LucideIcon };
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboardIcon },
   { href: "/vulnerabilities", label: "Vulnerabilities", icon: ShieldAlertIcon },
+  { href: "/watchlist", label: "Technology Watchlist", icon: BinocularsIcon },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 

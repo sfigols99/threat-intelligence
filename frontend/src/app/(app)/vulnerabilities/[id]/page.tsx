@@ -22,6 +22,8 @@ import {
   RemediationInformation,
 } from "@/components/vulnerability/exploitation-evidence";
 import { ReferenceList } from "@/components/vulnerability/reference-list";
+import { WatchedBadge } from "@/components/catalog/vulnerability-table";
+import { WatchlistMatches } from "@/components/watchlist/watchlist-matches";
 import type { VulnerabilityDetail, Weakness } from "@/lib/api-types";
 import { getVulnerability, requireSession } from "@/lib/server-api";
 
@@ -139,6 +141,7 @@ function Detail({ item, now }: { item: VulnerabilityDetail; now: Date }) {
           <h1 className="font-mono text-xl font-semibold tracking-tight">{item.canonical_id}</h1>
           <SeverityBadge severity={item.severity} showVersion />
           {item.kev ? <KevBadge kev={item.kev} /> : null}
+          {item.watchlist_match ? <WatchedBadge /> : null}
           {item.rejected ? <Badge variant="destructive">Rejected</Badge> : null}
         </div>
         {item.title ? <p className="text-base font-medium">{item.title}</p> : null}
@@ -212,6 +215,14 @@ function Detail({ item, now }: { item: VulnerabilityDetail; now: Date }) {
             description="As stated by the sources. Always follow the vendor's own instructions."
           >
             <RemediationInformation kev={item.kev_entry} references={remediation} />
+          </Section>
+
+          <Section
+            title="Watchlist matches"
+            id="watchlist"
+            description="Your followed technologies that this vulnerability concerns. A match does not confirm that your systems are exposed."
+          >
+            <WatchlistMatches matches={item.watchlist_matches} />
           </Section>
 
           <Section title="Weaknesses (CWE)" id="weaknesses">

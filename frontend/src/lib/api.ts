@@ -34,6 +34,18 @@ async function apiRequest<T>(method: string, path: string, body?: unknown): Prom
   return (await response.json()) as T;
 }
 
+export async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    headers: { accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) {
+    throw new ApiError(response.status, null);
+  }
+  return (await response.json()) as T;
+}
+
 export function apiPost<T>(path: string, body?: unknown): Promise<T | null> {
   return apiRequest<T>("POST", path, body);
 }

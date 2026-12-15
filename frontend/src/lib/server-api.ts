@@ -11,6 +11,7 @@ import type {
   User,
   VulnerabilityDetail,
   VulnerabilityPage,
+  Watchlist,
 } from "@/lib/api-types";
 import { buildQuery, type Query } from "@/lib/query";
 
@@ -99,4 +100,8 @@ export function getSources(): Promise<ApiResult<SourceStatus[]>> {
 
 export function getSource(source: string): Promise<ApiResult<SourceDetail>> {
   return serverGet<SourceDetail>(`/api/v1/intelligence/sources/${encodeURIComponent(source)}`);
+}
+
+export function getWatchlist(): Promise<ApiResult<Watchlist>> {
+  return serverGet<Watchlist>("/api/v1/watchlist");
 }

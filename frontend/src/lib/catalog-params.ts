@@ -61,6 +61,7 @@ export type CatalogParams = {
   product?: string;
   kev?: KevFilter;
   epss_min?: string;
+  watchlist: boolean;
   sort: SortOption;
   page: number;
   page_size: number;
@@ -139,6 +140,7 @@ export function parseCatalogParams(searchParams: SearchParams): CatalogParams {
       first(searchParams.kev),
     ),
     epss_min: probability(first(searchParams.epss_min)),
+    watchlist: first(searchParams.watchlist) === "true",
     sort: sort && sort in SORT_OPTIONS ? (sort as SortOption) : DEFAULT_SORT,
     page: positiveInt(first(searchParams.page), 1),
     page_size: (PAGE_SIZES as readonly number[]).includes(pageSize) ? pageSize : DEFAULT_PAGE_SIZE,
@@ -168,6 +170,7 @@ export function toApiQuery(params: CatalogParams, now: Date): Query {
     product: params.product,
     kev: params.kev === "listed" ? true : params.kev === "not_listed" ? false : undefined,
     epss_min: params.epss_min,
+    watchlist: params.watchlist || undefined,
     sort: params.sort,
     page: params.page,
     page_size: params.page_size,
@@ -191,6 +194,7 @@ export function toUrlQuery(params: CatalogParams): Query {
     product: params.product,
     kev: params.kev,
     epss_min: params.epss_min,
+    watchlist: params.watchlist ? "true" : undefined,
     sort: params.sort === DEFAULT_SORT ? undefined : params.sort,
     page: params.page === 1 ? undefined : params.page,
     page_size: params.page_size === DEFAULT_PAGE_SIZE ? undefined : params.page_size,
@@ -218,6 +222,7 @@ export function activeFilters(params: CatalogParams): ActiveFilter[] {
     filters.push({ key, label, href: catalogHref(base, changes) });
 
   if (params.q) add("q", `Search: ${params.q}`, { q: undefined });
+  if (params.watchlist) add("watchlist", "Matches my watchlist", { watchlist: false });
   for (const value of params.severity) {
     add(`severity-${value}`, `Severity: ${value}`, {
       severity: params.severity.filter((item) => item !== value),
