@@ -1,6 +1,6 @@
 # Local development
 
-How to run, configure and test Threat Intelligence locally. Architecture decisions are in [ADR 0002](adr/0002-application-stack-and-layout.md) (stack and layout), [ADR 0003](adr/0003-authentication-and-user-isolation.md) (authentication and isolation) and [ADR 0004](adr/0004-intelligence-ingestion-engine.md) (intelligence ingestion). Operating ingestion is described in [INGESTION.md](INGESTION.md).
+How to run, configure and test Threat Intelligence locally. Architecture decisions are in [ADR 0002](adr/0002-application-stack-and-layout.md) (stack and layout), [ADR 0003](adr/0003-authentication-and-user-isolation.md) (authentication and isolation) and [ADR 0004](adr/0004-intelligence-ingestion-engine.md) (intelligence ingestion) and [ADR 0005](adr/0005-dashboard-enrichment-feed-and-watchlist.md) (enrichment, feeds, watchlists, dashboard and UI). Operating ingestion is described in [INGESTION.md](INGESTION.md).
 
 ## Prerequisites
 
@@ -48,6 +48,9 @@ Compose reads `.env` (never committed). `.env.example` documents every variable 
 | `TI_WORKER_HEARTBEAT_INTERVAL_SECONDS` | `60` | Scheduler heartbeat interval. The worker is reported stale after three missed intervals. |
 | `TI_NVD_ENABLED` | `false` | `.env.example` sets `true`: the worker synchronizes NVD on a schedule. See [INGESTION.md](INGESTION.md) for this and the other `TI_NVD_*` and `TI_INGESTION_*` variables. |
 | `TI_NVD_API_KEY` | empty | Optional NVD API key for higher rate limits. |
+| `TI_KEV_ENABLED` | `false` | `.env.example` sets `true`: CISA KEV exploitation data (CC0). |
+| `TI_EPSS_ENABLED` | `false` | FIRST EPSS scores; keep `false` until FIRST's terms are verified ([INGESTION.md](INGESTION.md#first-epss-epss)). |
+| `TI_FEEDS` | empty | Comma-separated keys of vetted intelligence feeds; `.env.example` sets `nodejs_security`. |
 
 The web image bakes the API address into its rewrites at build time (`API_INTERNAL_URL`, default `http://api:8000`). Rebuild the image after changing it.
 
@@ -67,6 +70,7 @@ The web image bakes the API address into its rewrites at build time (`API_INTERN
 | `make frontend-build` | Production Next.js build |
 | `make smoke` | Smoke test of the running stack |
 | `make e2e` | Playwright (desktop and mobile Chromium) against the running stack |
+| `make e2e-seed` | Load synthetic CVE-2099 data into a **disposable** running stack (refuses a real catalog) |
 | `make ingest` / `make ingest-status` | Queue a manual source synchronization / show source status (running stack) |
 
 Each target also exists per component (for example `make backend-test` or `make frontend-lint`). CI runs the same targets ([.github/workflows/ci.yml](../.github/workflows/ci.yml)): backend and frontend jobs, then a job that starts the Compose stack from `.env.example` and runs the smoke and end-to-end tests.
@@ -82,6 +86,14 @@ If you override `TI_TEST_DATABASE_URL` or `TI_TEST_REDIS_URL`, point them at dis
 
 For Playwright, install a browser once with `cd frontend && corepack pnpm exec playwright install chromium`, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an existing Chromium binary. `E2E_BASE_URL` defaults to `http://localhost:3000`. End-to-end tests and the smoke test create throwaway accounts in the running stack. Use them only against local stacks.
 
+Most end-to-end tests need no intelligence data. The data journeys (`e2e/journeys.spec.ts`) run only with `E2E_SEEDED=1`, after `make e2e-seed` has loaded synthetic CVE-2099 records through the real ingestion engine with fixture connectors (no outbound requests). The seed refuses to run unless `TI_E2E_SEED=1` is set (the make target sets it), outside production, and when the catalog holds any record it did not create, so it cannot mix test data into a real catalog. CI runs it on its disposable stack:
+
+```sh
+TI_NVD_ENABLED=false TI_KEV_ENABLED=false TI_FEEDS= make up   # like CI: no outbound sources
+make e2e-seed
+E2E_SEEDED=1 make e2e
+```
+
 ## Working on the backend
 
 ```sh
@@ -95,7 +107,7 @@ uv run uvicorn --factory threat_intelligence.app:create_app --reload
 uv run celery --app=threat_intelligence.worker.app worker --loglevel=INFO
 ```
 
-Layout (`backend/src/threat_intelligence/`): `api/` holds HTTP routes, schemas, dependencies and middleware. `accounts/` holds user and session models and service functions. `vulnerabilities/` holds the source-agnostic catalog: domain types, models, idempotent persistence and read queries. `ingestion/` holds the connector contract, the bounded HTTP client, the synchronization engine, run tracking and source-specific connectors in `ingestion/sources/`. `system/` holds health checks and the migration helpers. `worker/` holds the Celery app and tasks. `cli.py` is the operator command line. `migrations/` holds the Alembic scripts. Add packages only when a feature needs them.
+Layout (`backend/src/threat_intelligence/`): `api/` holds HTTP routes, schemas, dependencies and middleware. `accounts/` holds user and session models and service functions. `vulnerabilities/` holds the source-agnostic catalog: domain types, models, idempotent persistence and read queries. `ingestion/` holds the connector contract, the bounded HTTP client, the synchronization engine, run tracking and source-specific connectors in `ingestion/sources/`. `exploitation/` holds CISA KEV and FIRST EPSS models, stores and queries. `intelligence/` holds feed items (models, deduplication, store and queries). `watchlists/` holds user-owned watchlist entries, deterministic matching and technology search. `dashboard/` computes overview metrics. `system/` holds health checks and the migration helpers. `worker/` holds the Celery app and tasks. `cli.py` is the operator command line. `migrations/` holds the Alembic scripts. Add packages only when a feature needs them.
 
 Migrations: change the models, then run `uv run alembic revision --autogenerate -m "describe change"`. Review the generated script, because autogenerate misses some changes. `tests/test_migrations.py` fails if the models and migrations disagree, or if a downgrade does not round-trip.
 
@@ -109,12 +121,23 @@ corepack pnpm install
 API_INTERNAL_URL=http://localhost:8000 corepack pnpm dev
 ```
 
-UI primitives in `src/components/ui` follow shadcn/ui (`components.json`). Server components call the API through `src/lib/server-api.ts`, which forwards only the session cookie. Client components call the same-origin `/api/*` paths through `src/lib/api.ts`.
+UI primitives in `src/components/ui` follow shadcn/ui (`components.json`), with lucide icons. Server components call the API through `src/lib/server-api.ts`, which forwards only the session cookie. Client components call the same-origin `/api/*` paths through `src/lib/api.ts`.
+
+Layout: authenticated pages live in the `src/app/(app)` route group (overview, vulnerabilities, feed, watchlist, sources, settings), which checks the session and renders the shell (collapsible sidebar, mobile drawer, quick search with `/`). Each page has a `loading.tsx` skeleton; `error.tsx` and `not-found.tsx` give explicit states.
+
+Conventions:
+
+- Design tokens are in `src/app/globals.css`: dark is the default theme (the server renders the `ti_theme` cookie), light is optional. Severity colors (validated for color-vision deficiency and contrast in both themes) are always paired with a text label.
+- Filter state lives in the URL (`src/lib/catalog-params.ts`, `src/lib/feed-params.ts`): parse and validate search params, drop invalid values, omit defaults.
+- Unknown values use `UnknownValue` (never zero or blank); empty, stale and error states use the components in `src/components/states`.
+- Source text is rendered as text, never HTML. External links go through `ExternalLink` (http(s) only, no opener or referrer).
 
 ## Known limitations
 
 - Local development stack only. No production deployment, TLS termination, backups or monitoring.
 - No login rate limiting, email verification, password reset or MFA (see ADR 0003 follow-ups).
 - The frontend sets basic security headers but no Content Security Policy yet.
-- One intelligence source (NVD) and an API-only catalog. No catalog UI, KEV/EPSS enrichment, news feeds or watchlists yet.
 - NVD parameters, limits and the attribution notice were implemented from the published CVE API 2.0 contract; re-verify them against https://nvd.nist.gov/developers before relying on them (see ADR 0004).
+- FIRST EPSS and the CISA and NCSC feeds could not be verified from the implementation environment and are disabled by default (see [INGESTION.md](INGESTION.md)). With the defaults, the intelligence feed contains only Node.js security announcements.
+- Catalog history starts with the configured NVD window (30 days by default); KEV-listed CVEs older than that appear with KEV data only until NVD modifies them. There is no NVD backfill command for them yet.
+- Watchlist matches are identifier or text matches against source data, not installed-version correlation (asset inventory is a later phase). No saved filters, notifications or administrator role; manual synchronization is an operator command.
