@@ -1,0 +1,14 @@
+import { LayoutDashboardIcon, SettingsIcon, type LucideIcon } from "lucide-react";
+
+export type NavItem = { href: string; label: string; icon: LucideIcon };
+
+// Only implemented sections appear here. Future modules (assets, findings, AI analyst,
+// scanning) are added when they exist, never as placeholders.
+export const NAV_ITEMS: readonly NavItem[] = [
+  { href: "/", label: "Overview", icon: LayoutDashboardIcon },
+  { href: "/settings", label: "Settings", icon: SettingsIcon },
+];
+
+export function isActive(pathname: string, href: string): boolean {
+  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}

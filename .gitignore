@@ -27,3 +27,6 @@ test-results/
 # Local artifacts
 .DS_Store
 .idea/
+
+# Written by `next dev` on every start. The canonical agent instructions are the root AGENTS.md.
+frontend/AGENTS.md

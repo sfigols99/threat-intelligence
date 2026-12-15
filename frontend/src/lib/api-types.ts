@@ -15,3 +15,10 @@ export type SystemStatus = {
   checks: { database: CheckStatus; redis: CheckStatus };
   worker: { status: WorkerStatus; last_heartbeat_at: string | null };
 };
+
+export type SessionInfo = {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  current: boolean;
+};
