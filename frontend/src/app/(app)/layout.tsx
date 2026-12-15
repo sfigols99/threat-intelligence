@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { AppShell } from "@/components/layout/app-shell";
+import { QuickSearch } from "@/components/layout/quick-search";
 import { ErrorState } from "@/components/states/error-state";
 import { parseSidebarCollapsed, SIDEBAR_COOKIE } from "@/lib/preferences";
 import { getCurrentUser } from "@/lib/server-api";
@@ -26,7 +27,7 @@ export default async function AuthenticatedLayout({
   }
   const collapsed = parseSidebarCollapsed((await cookies()).get(SIDEBAR_COOKIE)?.value);
   return (
-    <AppShell email={user.data.email} sidebarCollapsed={collapsed}>
+    <AppShell email={user.data.email} sidebarCollapsed={collapsed} topBar={<QuickSearch />}>
       {children}
     </AppShell>
   );

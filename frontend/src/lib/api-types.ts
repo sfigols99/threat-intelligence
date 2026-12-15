@@ -22,3 +22,162 @@ export type SessionInfo = {
   expires_at: string;
   current: boolean;
 };
+
+// --- Vulnerability catalog (backend: api/intelligence_schemas.py) -----------------------
+
+export type Severity = "critical" | "high" | "medium" | "low" | "none";
+export type CvssVersion = "2.0" | "3.0" | "3.1" | "4.0";
+export type AssessorType = "primary" | "secondary";
+
+/** The CVSS assessment chosen to represent a vulnerability, with provenance. */
+export type SeveritySummary = {
+  rating: Severity;
+  score: number;
+  cvss_version: CvssVersion;
+  vector: string | null;
+  assessor: string | null;
+  source: string;
+};
+
+export type ProductRef = { vendor: string; product: string };
+
+export type VulnerabilitySummary = {
+  canonical_id: string;
+  cve_id: string | null;
+  title: string | null;
+  description: string | null;
+  published_at: string | null;
+  last_modified_at: string | null;
+  rejected: boolean;
+  severity: SeveritySummary | null;
+  sources: string[];
+  products: ProductRef[];
+  products_total: number;
+  first_seen_at: string;
+  updated_at: string;
+};
+
+export type VulnerabilityPage = {
+  items: VulnerabilitySummary[];
+  page: number;
+  page_size: number;
+  total: number;
+};
+
+export type CvssMetric = {
+  source: string;
+  assessor: string | null;
+  assessor_type: AssessorType | null;
+  cvss_version: CvssVersion;
+  vector: string;
+  base_score: number;
+  base_severity: Severity | null;
+  exploitability_score: number | null;
+  impact_score: number | null;
+};
+
+export type Weakness = {
+  source: string;
+  cwe_id: string;
+  assessor: string | null;
+  assessor_type: AssessorType | null;
+};
+
+export type Reference = { source: string; url: string; assessor: string | null; tags: string[] };
+
+export type AffectedProduct = {
+  source: string;
+  configuration_index: number;
+  configuration_operator: "AND" | "OR" | null;
+  node_index: number;
+  node_operator: "AND" | "OR" | null;
+  node_negate: boolean;
+  vulnerable: boolean;
+  cpe: string;
+  part: string | null;
+  vendor: string | null;
+  product: string | null;
+  version: string | null;
+  version_start_including: string | null;
+  version_start_excluding: string | null;
+  version_end_including: string | null;
+  version_end_excluding: string | null;
+};
+
+export type SourceRecord = {
+  source: string;
+  source_record_id: string;
+  source_url: string | null;
+  status: string | null;
+  assigner: string | null;
+  published_at: string | null;
+  last_modified_at: string | null;
+  rejected: boolean;
+  first_seen_at: string;
+  last_fetched_at: string;
+  last_changed_at: string;
+  attribution: string | null;
+};
+
+export type VulnerabilityDetail = VulnerabilitySummary & {
+  cvss_metrics: CvssMetric[];
+  weaknesses: Weakness[];
+  references: Reference[];
+  affected_products: AffectedProduct[];
+  affected_products_total: number;
+  affected_products_truncated: boolean;
+  source_records: SourceRecord[];
+};
+
+// --- Intelligence sources (backend: ingestion/status.py) --------------------------------
+
+export type SyncStatus =
+  | "never_run"
+  | "running"
+  | "succeeded"
+  | "partially_succeeded"
+  | "failed"
+  | "interrupted";
+export type Freshness = "fresh" | "stale" | "unknown";
+
+export type IngestionRun = {
+  id: string;
+  trigger: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number | null;
+  window_start: string | null;
+  window_end: string | null;
+  pages_fetched: number;
+  records_processed: number;
+  records_created: number;
+  records_updated: number;
+  records_unchanged: number;
+  records_failed: number;
+  more_work_remaining: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  failure_samples: { record_id: string; reason: string }[];
+};
+
+export type SourceStatus = {
+  source: string;
+  display_name: string;
+  enabled: boolean;
+  status: SyncStatus;
+  freshness: Freshness;
+  synced_through: string | null;
+  sync_interval_seconds: number;
+  stale_after_seconds: number;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  consecutive_failures: number;
+  record_count: number;
+  last_run: IngestionRun | null;
+  attribution: string;
+  terms_url: string;
+};
+
+export type SourceDetail = SourceStatus & { recent_runs: IngestionRun[] };

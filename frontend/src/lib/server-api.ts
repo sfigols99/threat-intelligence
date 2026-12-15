@@ -3,7 +3,15 @@ import "server-only";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import type { SessionInfo, SystemStatus, User } from "@/lib/api-types";
+import type {
+  SessionInfo,
+  SourceDetail,
+  SourceStatus,
+  SystemStatus,
+  User,
+  VulnerabilityDetail,
+  VulnerabilityPage,
+} from "@/lib/api-types";
 import { buildQuery, type Query } from "@/lib/query";
 
 export const SESSION_COOKIE_NAME = "ti_session";
@@ -75,4 +83,20 @@ export function getSystemStatus(): Promise<ApiResult<SystemStatus>> {
 
 export function getSessions(): Promise<ApiResult<SessionInfo[]>> {
   return serverGet<SessionInfo[]>("/api/v1/auth/sessions");
+}
+
+export function getVulnerabilities(query: Query): Promise<ApiResult<VulnerabilityPage>> {
+  return serverGet<VulnerabilityPage>("/api/v1/vulnerabilities", query);
+}
+
+export function getVulnerability(identifier: string): Promise<ApiResult<VulnerabilityDetail>> {
+  return serverGet<VulnerabilityDetail>(`/api/v1/vulnerabilities/${encodeURIComponent(identifier)}`);
+}
+
+export function getSources(): Promise<ApiResult<SourceStatus[]>> {
+  return serverGet<SourceStatus[]>("/api/v1/intelligence/sources");
+}
+
+export function getSource(source: string): Promise<ApiResult<SourceDetail>> {
+  return serverGet<SourceDetail>(`/api/v1/intelligence/sources/${encodeURIComponent(source)}`);
 }
