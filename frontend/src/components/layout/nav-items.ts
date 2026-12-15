@@ -1,6 +1,7 @@
 import {
   BinocularsIcon,
   LayoutDashboardIcon,
+  NewspaperIcon,
   SettingsIcon,
   ShieldAlertIcon,
   type LucideIcon,
@@ -13,6 +14,7 @@ export type NavItem = { href: string; label: string; icon: LucideIcon };
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutDashboardIcon },
   { href: "/vulnerabilities", label: "Vulnerabilities", icon: ShieldAlertIcon },
+  { href: "/feed", label: "Intelligence Feed", icon: NewspaperIcon },
   { href: "/watchlist", label: "Technology Watchlist", icon: BinocularsIcon },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];

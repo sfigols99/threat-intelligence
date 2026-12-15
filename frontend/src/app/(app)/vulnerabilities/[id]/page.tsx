@@ -24,6 +24,7 @@ import {
 import { ReferenceList } from "@/components/vulnerability/reference-list";
 import { WatchedBadge } from "@/components/catalog/vulnerability-table";
 import { WatchlistMatches } from "@/components/watchlist/watchlist-matches";
+import { FeedItemCard } from "@/components/feed/feed-item";
 import type { VulnerabilityDetail, Weakness } from "@/lib/api-types";
 import { getVulnerability, requireSession } from "@/lib/server-api";
 
@@ -223,6 +224,34 @@ function Detail({ item, now }: { item: VulnerabilityDetail; now: Date }) {
             description="Your followed technologies that this vulnerability concerns. A match does not confirm that your systems are exposed."
           >
             <WatchlistMatches matches={item.watchlist_matches} />
+          </Section>
+
+          <Section
+            title="Related intelligence"
+            id="intelligence"
+            description="Feed items that mention this CVE identifier."
+            actions={
+              item.cve_id && item.related_intelligence.length ? (
+                <Link
+                  href={`/feed?cve=${item.cve_id}`}
+                  className="text-xs text-primary underline-offset-4 hover:underline"
+                >
+                  All mentions
+                </Link>
+              ) : null
+            }
+          >
+            {item.related_intelligence.length ? (
+              <div className="divide-y rounded-lg border px-3">
+                {item.related_intelligence.map((related) => (
+                  <FeedItemCard key={related.id} item={related} now={now} compact />
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                No collected advisory or news item mentions this CVE.
+              </p>
+            )}
           </Section>
 
           <Section title="Weaknesses (CWE)" id="weaknesses">

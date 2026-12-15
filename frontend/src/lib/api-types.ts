@@ -163,6 +163,7 @@ export type VulnerabilityDetail = VulnerabilitySummary & {
   kev_entry: KevDetail | null;
   epss_score: EpssDetail | null;
   watchlist_matches: WatchlistMatch[];
+  related_intelligence: FeedItem[];
 };
 
 // --- Intelligence sources (backend: ingestion/status.py) --------------------------------
@@ -254,3 +255,34 @@ export type WatchlistMatch = WatchTarget & {
   match_type: MatchType;
   evidence: string;
 };
+
+// --- Intelligence feed (backend: api/feed_schemas.py) ------------------------------------
+
+export type FeedCategory = "advisory" | "vendor" | "threat" | "incident" | "news";
+
+export type FeedReport = {
+  source: string;
+  source_name: string;
+  url: string;
+  published_at: string | null;
+  attribution: string | null;
+};
+
+export type FeedItem = {
+  id: string;
+  title: string;
+  url: string;
+  /** Plain-text excerpt, only where the feed's terms permit it. */
+  summary: string | null;
+  category: FeedCategory;
+  published_at: string | null;
+  first_seen_at: string;
+  source: string;
+  source_name: string;
+  attribution: string | null;
+  cve_ids: string[];
+  also_reported_by: FeedReport[];
+  watchlist_relevance: MatchType | null;
+};
+
+export type FeedPage = { items: FeedItem[]; page: number; page_size: number; total: number };

@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import type {
+  FeedPage,
   SessionInfo,
   SourceDetail,
   SourceStatus,
@@ -104,4 +105,8 @@ export function getSource(source: string): Promise<ApiResult<SourceDetail>> {
 
 export function getWatchlist(): Promise<ApiResult<Watchlist>> {
   return serverGet<Watchlist>("/api/v1/watchlist");
+}
+
+export function getFeed(query: Query): Promise<ApiResult<FeedPage>> {
+  return serverGet<FeedPage>("/api/v1/feed", query);
 }
