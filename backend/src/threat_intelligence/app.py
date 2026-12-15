@@ -22,6 +22,7 @@ from threat_intelligence.api.middleware import (
 )
 from threat_intelligence.api.routes import (
     auth,
+    dashboard,
     feed,
     health,
     intelligence,
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None, resources: AppResources | None 
     api_v1.include_router(intelligence.router)
     api_v1.include_router(watchlist.router)
     api_v1.include_router(feed.router)
+    api_v1.include_router(dashboard.router)
     app.include_router(api_v1)
 
     # Starlette applies the last-added middleware outermost.

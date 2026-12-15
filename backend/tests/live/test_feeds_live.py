@@ -1,6 +1,6 @@
 """Opt-in check of the verified intelligence feeds against the real sites. Never runs in CI.
 
-    TI_LIVE_FEED_TESTS=1 uv run pytest tests/live/test_feeds_live.py -v
+TI_LIVE_FEED_TESTS=1 uv run pytest tests/live/test_feeds_live.py -v
 """
 
 import os

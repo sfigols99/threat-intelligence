@@ -23,6 +23,7 @@ from threat_intelligence.api.intelligence_schemas import (
     WeaknessRead,
 )
 from threat_intelligence.api.routes.feed import source_names
+from threat_intelligence.api.summaries import build_summaries
 from threat_intelligence.api.watchlist_schemas import WatchlistMatchRead
 from threat_intelligence.ingestion.registry import SOURCES
 from threat_intelligence.intelligence.queries import items_mentioning
@@ -33,7 +34,6 @@ from threat_intelligence.vulnerabilities.queries import (
     product_previews,
 )
 from threat_intelligence.watchlists.matching import (
-    matched_vulnerability_ids,
     vulnerability_condition,
     vulnerability_matches,
 )
@@ -76,18 +76,8 @@ def list_catalog(
         offset=(query.page - 1) * query.page_size,
         limit=query.page_size,
     )
-    watched = matched_vulnerability_ids(db, entries, [item.id for item in listing.items])
     return VulnerabilityPage(
-        items=[
-            VulnerabilitySummary.build(
-                item,
-                listing.sources.get(item.id, []),
-                listing.products.get(item.id),
-                listing.kev.get(item.cve_id) if item.cve_id else None,
-                listing.epss.get(item.cve_id) if item.cve_id else None,
-            ).model_copy(update={"watchlist_match": item.id in watched})
-            for item in listing.items
-        ],
+        items=build_summaries(db, listing.items, entries),
         page=query.page,
         page_size=query.page_size,
         total=listing.total,

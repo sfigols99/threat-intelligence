@@ -261,7 +261,7 @@ def list_vulnerabilities(
     return VulnerabilityListing(
         items=items,
         total=total,
-        sources=_sources_for(db, items),
+        sources=sources_for(db, items),
         products=product_previews(db, [item.id for item in items]),
         kev=kev_entries_for(db, cve_ids),
         epss=epss_scores_for(db, cve_ids),
@@ -309,7 +309,7 @@ def product_previews(
     return result
 
 
-def _sources_for(
+def sources_for(
     db: Session, vulnerabilities: Sequence[Vulnerability]
 ) -> dict[uuid.UUID, list[str]]:
     result: dict[uuid.UUID, list[str]] = defaultdict(list)
