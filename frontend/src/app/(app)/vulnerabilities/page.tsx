@@ -28,8 +28,10 @@ import { getSources, getVulnerabilities, requireSession } from "@/lib/server-api
 
 export const metadata: Metadata = { title: "Vulnerabilities" };
 
-// Sources that contribute vulnerability records (not enrichment or news).
-const RECORD_SOURCES = new Set(["nvd"]);
+// Sources whose synchronization adds records to the catalog, and so decide its freshness.
+// CISA KEV is an enrichment source but also projects every listed CVE into the catalog;
+// EPSS only scores CVEs that are already there, and feeds carry news, not records.
+const RECORD_SOURCES = new Set(["nvd", "cisa_kev"]);
 
 export default async function VulnerabilitiesPage({
   searchParams,
