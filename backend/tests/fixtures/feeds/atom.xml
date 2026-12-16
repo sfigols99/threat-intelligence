@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Government Advisories</title>
+  <id>urn:example:advisories</id>
+  <updated>2099-03-01T12:00:00Z</updated>
+  <entry>
+    <title type="html">AA99-060A: Exploitation of Widget Server CVE-2099-0001</title>
+    <link rel="alternate" href="https://advisories.example.gov/aa99-060a"/>
+    <id>urn:example:aa99-060a</id>
+    <published>2099-03-01T09:00:00Z</published>
+    <updated>2099-03-01T11:00:00Z</updated>
+    <summary type="html">&lt;p&gt;Threat actors are exploiting a SQL injection vulnerability in the Widget Server admin console. Agencies should apply the vendor's mitigations immediately and review logs for indicators of compromise listed in this advisory, which also describes the observed tactics, techniques and procedures in detail, the affected versions, the timeline of the campaign and the detection rules that network defenders can deploy today.&lt;/p&gt;</summary>
+  </entry>
+  <entry>
+    <title>Same story reported again</title>
+    <link href="https://vendor.example/blog/march-2099-security-releases"/>
+    <id>urn:example:repost</id>
+    <updated>2099-03-01T13:00:00Z</updated>
+  </entry>
+</feed>

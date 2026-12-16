@@ -4,14 +4,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from threat_intelligence.config import Settings
 from threat_intelligence.ingestion.engine import is_source_locked
 from threat_intelligence.ingestion.models import IngestionRun, IngestionSourceState, RunStatus
 from threat_intelligence.ingestion.registry import SOURCES, SourceDefinition
-from threat_intelligence.vulnerabilities.models import VulnerabilitySourceRecord
 
 
 class Freshness(StrEnum):
@@ -77,11 +76,7 @@ def source_status(
         .order_by(IngestionRun.started_at.desc(), IngestionRun.id.desc())
         .limit(1)
     )
-    record_count = db.scalar(
-        select(func.count())
-        .select_from(VulnerabilitySourceRecord)
-        .where(VulnerabilitySourceRecord.source == definition.name)
-    )
+    record_count = definition.count_records(db)
     interval = definition.sync_interval(settings)
     threshold = stale_after(interval)
     synced_through = state.synced_through if state else None
@@ -97,7 +92,7 @@ def source_status(
         last_success_at=state.last_success_at if state else None,
         last_failure_at=state.last_failure_at if state else None,
         consecutive_failures=state.consecutive_failures if state else 0,
-        record_count=record_count or 0,
+        record_count=record_count,
         last_run=last_run,
     )
 

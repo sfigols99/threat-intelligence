@@ -262,3 +262,20 @@ def test_format_timestamp_uses_explicit_utc_offset() -> None:
     value = datetime(2099, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
 
     assert format_timestamp(value) == "2099-01-02T03:04:05.678+00:00"
+
+
+@pytest.mark.parametrize(
+    ("cpe", "expected"),
+    [
+        ("cpe:2.3:a:lodash:lodash:*:*:*:*:*:node.js:*:*", "node.js"),
+        ("cpe:2.3:a:vendor:a\\:b:*:*:*:*:*:wordpress:*:*", "wordpress"),
+        ("cpe:2.3:a:vendor:product:*:*:*:*:*:*:*:*", None),
+        ("cpe:2.3:a:vendor:product:*:*:*:*:*:-:*:*", None),
+        ("cpe:2.3:a:too:few", None),
+        ("not a cpe", None),
+    ],
+)
+def test_cpe23_target_software(cpe: str, expected: str | None) -> None:
+    from threat_intelligence.ingestion.sources.nvd import cpe23_target_software
+
+    assert cpe23_target_software(cpe) == expected

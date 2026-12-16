@@ -20,7 +20,7 @@ from tests.ingestion_helpers import (
     fixture_item,
     make_item,
 )
-from threat_intelligence.ingestion import engine as engine_module
+from threat_intelligence.ingestion import storage as storage_module
 from threat_intelligence.ingestion.engine import (
     SKIPPED,
     SyncOptions,
@@ -475,7 +475,7 @@ def _fail_upsert(
             raise error
         return upsert_source_vulnerability(db, record, fetched_at)
 
-    monkeypatch.setattr(engine_module, "upsert_source_vulnerability", failing)
+    monkeypatch.setattr(storage_module, "upsert_source_vulnerability", failing)
     return attempts
 
 

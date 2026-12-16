@@ -13,7 +13,7 @@ export NEXT_TELEMETRY_DISABLED := 1
 	backend-install backend-lint backend-format backend-typecheck backend-test backend-audit \
 	frontend-install frontend-lint frontend-typecheck frontend-test frontend-build frontend-audit \
 	install lint typecheck test audit check \
-	env services test-services up down clean logs ps smoke e2e ingest ingest-status
+	env services test-services up down clean logs ps smoke e2e e2e-seed ingest ingest-status
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -114,8 +114,11 @@ ps: ## Show service status
 smoke: ## End-to-end smoke test against the running stack
 	$(PYTHON) scripts/smoke_test.py
 
-e2e: ## Playwright tests against the running stack
+e2e: ## Playwright tests against the running stack (data journeys need E2E_SEEDED=1 after e2e-seed)
 	cd frontend && $(PNPM) e2e
+
+e2e-seed: ## Load synthetic CVE-2099 test data into a DISPOSABLE running stack (refuses real catalogs)
+	$(COMPOSE) exec -T -e TI_E2E_SEED=1 worker python - < scripts/seed_e2e_data.py
 
 ingest: ## Queue a manual synchronization of SOURCE (default nvd) on the running stack
 	$(COMPOSE) exec worker python -m threat_intelligence.cli sync $(SOURCE)

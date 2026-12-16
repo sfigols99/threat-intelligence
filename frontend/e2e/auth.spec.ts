@@ -19,7 +19,7 @@ test("unauthenticated visitors are sent to sign in", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
-test("register, see the overview and system status, then sign out", async ({ page }, testInfo) => {
+test("register, see the overview, settings and system status, then sign out", async ({ page }, testInfo) => {
   const email = uniqueEmail(testInfo);
 
   await page.goto("/register");
@@ -27,8 +27,10 @@ test("register, see the overview and system status, then sign out", async ({ pag
   await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect(page.getByText(`Signed in as ${email}`)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+
+  await page.goto("/settings");
+  await expect(page.getByRole("main").getByText(email, { exact: true })).toBeVisible();
   const status = page.getByRole("region", { name: "System status" });
   await expect(status.getByTestId("status-database")).toContainText("Operational");
   await expect(status.getByTestId("status-redis")).toContainText("Operational");

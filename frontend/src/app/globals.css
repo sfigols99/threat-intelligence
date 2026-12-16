@@ -3,57 +3,96 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* shadcn/ui "neutral" theme tokens. The full design system arrives in Phase 3. */
+/*
+ * Design tokens. Dark is the default theme (the <html> element carries `.dark` unless the
+ * user chose light). Colors are OKLCH; neutrals carry a slight cool tint.
+ *
+ * Severity colors are used for swatches, bars and borders only. Text next to them always
+ * uses the foreground color, so contrast never depends on the severity hue, and every
+ * severity indicator also shows its label (color is never the only signal).
+ */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --radius: 0.5rem;
+  --background: oklch(0.985 0.002 255);
+  --foreground: oklch(0.21 0.02 258);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.21 0.02 258);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.527 0.154 150.069);
-  --warning: oklch(0.666 0.179 58.318);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --popover-foreground: oklch(0.21 0.02 258);
+  --primary: oklch(0.49 0.13 248);
+  --primary-foreground: oklch(0.98 0.005 250);
+  --secondary: oklch(0.955 0.005 255);
+  --secondary-foreground: oklch(0.25 0.02 258);
+  --muted: oklch(0.96 0.004 255);
+  --muted-foreground: oklch(0.47 0.02 258);
+  --accent: oklch(0.945 0.008 255);
+  --accent-foreground: oklch(0.21 0.02 258);
+  --destructive: oklch(0.55 0.2 25);
+  --success: oklch(0.52 0.13 155);
+  --warning: oklch(0.62 0.14 70);
+  --border: oklch(0.905 0.006 255);
+  --input: oklch(0.88 0.008 255);
+  --ring: oklch(0.55 0.13 248);
+  --sidebar: oklch(0.97 0.004 255);
+  --sidebar-foreground: oklch(0.3 0.02 258);
+  --sidebar-accent: oklch(0.925 0.01 255);
+  --sidebar-border: oklch(0.9 0.006 255);
+
+  /* Validated (dataviz validate_palette.js, light, surface #ffffff): lightness band,
+     chroma floor, CVD and normal-vision separation of neighbours, contrast. */
+  --severity-critical: oklch(0.55 0.2 5);
+  --severity-high: oklch(0.65 0.16 40);
+  --severity-medium: oklch(0.75 0.14 85);
+  --severity-low: oklch(0.6 0.11 240);
+  --severity-none: oklch(0.65 0.01 255);
+  --severity-unknown: oklch(0.7 0.008 255);
+  --exploited: oklch(0.55 0.2 25);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --success: oklch(0.723 0.219 149.579);
-  --warning: oklch(0.769 0.188 70.08);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --background: oklch(0.158 0.012 258);
+  --foreground: oklch(0.93 0.008 255);
+  --card: oklch(0.19 0.013 258);
+  --card-foreground: oklch(0.93 0.008 255);
+  --popover: oklch(0.21 0.014 258);
+  --popover-foreground: oklch(0.93 0.008 255);
+  --primary: oklch(0.75 0.11 228);
+  --primary-foreground: oklch(0.18 0.02 258);
+  --secondary: oklch(0.245 0.014 258);
+  --secondary-foreground: oklch(0.93 0.008 255);
+  --muted: oklch(0.225 0.013 258);
+  --muted-foreground: oklch(0.71 0.018 255);
+  --accent: oklch(0.26 0.016 258);
+  --accent-foreground: oklch(0.95 0.008 255);
+  --destructive: oklch(0.69 0.18 22);
+  --success: oklch(0.74 0.14 155);
+  --warning: oklch(0.81 0.13 78);
+  --border: oklch(0.285 0.014 258);
+  --input: oklch(0.31 0.015 258);
+  --ring: oklch(0.75 0.11 228);
+  --sidebar: oklch(0.135 0.012 258);
+  --sidebar-foreground: oklch(0.82 0.012 255);
+  --sidebar-accent: oklch(0.22 0.016 258);
+  --sidebar-border: oklch(0.24 0.013 258);
+
+  /* Validated (dark, surface #10141a): same checks as the light theme. */
+  --severity-critical: oklch(0.5 0.2 5);
+  --severity-high: oklch(0.58 0.16 45);
+  --severity-medium: oklch(0.7 0.14 80);
+  --severity-low: oklch(0.62 0.11 240);
+  --severity-none: oklch(0.55 0.01 255);
+  --severity-unknown: oklch(0.45 0.01 255);
+  --exploited: oklch(0.69 0.18 22);
 }
 
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans", sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --radius-sm: calc(var(--radius) - 3px);
+  --radius-md: calc(var(--radius) - 1px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-background: var(--background);
@@ -76,13 +115,49 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-severity-critical: var(--severity-critical);
+  --color-severity-high: var(--severity-high);
+  --color-severity-medium: var(--severity-medium);
+  --color-severity-low: var(--severity-low);
+  --color-severity-none: var(--severity-none);
+  --color-severity-unknown: var(--severity-unknown);
+  --color-exploited: var(--exploited);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
   body {
     @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
   }
+  /* Visible focus for keyboard users on every interactive element. */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility skip-link {
+  @apply sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground;
 }

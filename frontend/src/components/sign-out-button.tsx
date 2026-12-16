@@ -1,5 +1,6 @@
 "use client";
 
+import { LogOutIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -31,12 +32,13 @@ export function SignOutButton() {
   return (
     <div className="flex items-center gap-3">
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="max-w-48 text-xs text-destructive">
           {error}
         </p>
       ) : null}
-      <Button variant="outline" size="sm" onClick={signOut} disabled={pending}>
-        {pending ? "Signing out…" : "Sign out"}
+      <Button variant="ghost" size="sm" onClick={signOut} disabled={pending}>
+        <LogOutIcon aria-hidden="true" className="size-4" />
+        <span>{pending ? "Signing out…" : "Sign out"}</span>
       </Button>
     </div>
   );

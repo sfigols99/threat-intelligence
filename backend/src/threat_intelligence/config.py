@@ -40,6 +40,22 @@ class Settings(BaseSettings):
     nvd_request_timeout_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
     nvd_max_attempts: int = Field(default=5, ge=1, le=10)
 
+    # CISA Known Exploited Vulnerabilities catalog (CC0). "github" reads CISA's official
+    # cisagov/kev-data mirror; "cisa" reads the feed file on www.cisa.gov.
+    kev_enabled: bool = False
+    kev_endpoint: Literal["github", "cisa"] = "github"
+    kev_sync_interval_minutes: int = Field(default=360, ge=60, le=7 * 24 * 60)
+
+    # FIRST EPSS scores for the CVEs in the catalog. Off by default: the API terms and
+    # limits must be verified by the operator before enabling it (docs/INGESTION.md).
+    epss_enabled: bool = False
+    epss_sync_interval_minutes: int = Field(default=1440, ge=360, le=7 * 24 * 60)
+
+    # Intelligence feed: keys of vetted feeds to enable (see ingestion/sources/feeds.py and
+    # docs/INGESTION.md), comma-separated in TI_FEEDS. Empty: no feed is read.
+    feeds: Annotated[tuple[str, ...], NoDecode] = ()
+    feeds_sync_interval_minutes: int = Field(default=60, ge=30, le=24 * 60)
+
     # Wall-clock budget for one ingestion task. Longer synchronizations checkpoint and
     # continue in a follow-up task, which keeps every task below the Celery time limits.
     ingestion_run_budget_seconds: int = Field(default=1800, ge=60, le=2400)
@@ -50,6 +66,23 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("feeds", mode="before")
+    @classmethod
+    def _split_feeds(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(item.strip().lower() for item in value.split(",") if item.strip())
+        return value
+
+    @field_validator("feeds")
+    @classmethod
+    def _known_feeds(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        from threat_intelligence.ingestion.sources.feeds import FEEDS
+
+        unknown = sorted(set(value) - set(FEEDS))
+        if unknown:
+            raise ValueError(f"Unknown feeds in TI_FEEDS: {', '.join(unknown)}")
+        return tuple(dict.fromkeys(value))
 
     @field_validator("trusted_origins", mode="before")
     @classmethod

@@ -28,8 +28,8 @@ type StatusRowProps = { id: string; name: string; label: string; tone: Tone };
 function StatusRow({ id, name, label, tone }: StatusRowProps) {
   return (
     <div className="flex items-center justify-between gap-4 py-2" data-testid={`status-${id}`}>
-      <dt className="text-sm font-medium">{name}</dt>
-      <dd className="flex items-center gap-2 text-sm">
+      <dt className="text-sm">{name}</dt>
+      <dd className="flex items-center gap-2 text-sm font-medium">
         <span aria-hidden="true" className={cn("size-2 rounded-full", TONE_CLASSES[tone])} />
         {label}
       </dd>

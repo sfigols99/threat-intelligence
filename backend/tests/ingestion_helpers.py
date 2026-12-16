@@ -114,7 +114,7 @@ class FakeConnector:
     calls: list[tuple[SyncWindow, int]] = field(default_factory=list)
     closed: bool = False
 
-    def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage:
+    def fetch_page(self, window: SyncWindow, start_index: int) -> SourcePage[SourceVulnerability]:
         self.calls.append((window, start_index))
         if self.before_fetch is not None:
             self.before_fetch(len(self.calls), window, start_index)

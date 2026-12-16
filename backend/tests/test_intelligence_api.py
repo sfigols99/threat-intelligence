@@ -1,6 +1,7 @@
 """Intelligence source status: freshness, run outcomes and sanitized errors."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,6 +27,11 @@ def user(client: TestClient) -> TestClient:
     return client
 
 
+def _nvd(sources: list[dict[str, Any]]) -> dict[str, Any]:
+    (source,) = [item for item in sources if item["source"] == "nvd"]
+    return source
+
+
 def _sync(
     engine: Engine,
     session_factory: sessionmaker[Session],
@@ -44,7 +50,7 @@ def _sync(
 
 
 def test_never_synchronized_source_has_unknown_freshness(user: TestClient) -> None:
-    (source,) = user.get(SOURCES).json()
+    source = _nvd(user.get(SOURCES).json())
 
     assert source["source"] == "nvd"
     assert source["enabled"] is False
@@ -64,7 +70,7 @@ def test_enabled_flag_reflects_configuration(app_factory: AppFactory, engine: En
     client = TestClient(app_factory(nvd_enabled=True), base_url="https://testserver")
     register_and_login(client, "analyst@example.com")
 
-    assert client.get(SOURCES).json()[0]["enabled"] is True
+    assert _nvd(client.get(SOURCES).json())["enabled"] is True
 
 
 def test_successful_sync_is_fresh_with_run_statistics(
@@ -75,7 +81,7 @@ def test_successful_sync_is_fresh_with_run_statistics(
 
     _sync(engine, session_factory, FakeConnector(records=items, page_size=2), now)
 
-    (source,) = user.get(SOURCES).json()
+    source = _nvd(user.get(SOURCES).json())
     assert source["status"] == "succeeded"
     assert source["freshness"] == "fresh"
     assert source["record_count"] == 3
@@ -104,7 +110,7 @@ def test_old_data_is_stale_and_failures_are_visible_but_sanitized(
     failing.before_fetch = fail
     _sync(engine, session_factory, failing, datetime.now(UTC))
 
-    (source,) = user.get(SOURCES).json()
+    source = _nvd(user.get(SOURCES).json())
     assert source["status"] == "failed"
     assert source["freshness"] == "stale"
     assert source["consecutive_failures"] == 1
@@ -128,10 +134,10 @@ def test_run_without_a_live_worker_is_reported_interrupted(
     )
     db.commit()
 
-    assert user.get(SOURCES).json()[0]["status"] == "interrupted"
+    assert _nvd(user.get(SOURCES).json())["status"] == "interrupted"
 
     with source_lock(engine, "nvd"):
-        assert user.get(SOURCES).json()[0]["status"] == "running"
+        assert _nvd(user.get(SOURCES).json())["status"] == "running"
 
 
 def test_source_detail_lists_recent_runs_newest_first(user: TestClient, db: Session) -> None:
